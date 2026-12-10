@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;550;600;650;700&display=swap" rel="stylesheet">
 <style>
-:root{--verde:#2d6a4f;--verde-claro:#40916c;--verde-bg:#d8f3dc;--branco:#fafaf8;--creme:#f4f1eb;--creme2:#ede8de;--texto:#1a1a18;--texto2:#5a5a55;--texto3:#8a8a82;--borda:rgba(0,0,0,0.1);--vermelho:#c1121f;--vermelho-bg:#ffe5e7;--amarelo:#e9c46a;--amarelo-bg:#fff8e1;--azul:#1b4f72;--azul-bg:#dbeafe;--sombra:0 2px 12px rgba(0,0,0,0.08);--sombra-lg:0 8px 32px rgba(0,0,0,0.12);--radius:12px;--radius-sm:8px;}
+:root{--verde:#2d6a4f;--verde-claro:#40916c;--verde-bg:#d8f3dc;--branco:#fafaf8;--creme:#f4f1eb;--creme2:#ede8de;--atexto:#1a1a18;--texto2:#5a5a55;--texto3:#8a8a82;--borda:rgba(0,0,0,0.1);--vermelho:#c1121f;--vermelho-bg:#ffe5e7;--amarelo:#e9c46a;--amarelo-bg:#fff8e1;--azul:#1b4f72;--azul-bg:#dbeafe;--sombra:0 2px 12px rgba(0,0,0,0.08);--sombra-lg:0 8px 32px rgba(0,0,0,0.12);--radius:12px;--radius-sm:8px;}
 *{margin:0;padding:0;box-sizing:border-box;}
 body{font-family:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;background:var(--creme);color:var(--texto);min-height:100vh;}
 .app{display:flex;min-height:100vh;}
@@ -3314,6 +3314,19 @@ function pgRifas(){
   document.getElementById('topbarActions').innerHTML='<div style="display:flex;gap:10px;margin-left:16px;padding-left:16px;border-left:1px solid var(--borda);flex-wrap:wrap;">'+somentePermissao('auditoria_visualizar','<button class="btn btn-ghost" onclick="abrirHistoricoModulo(\'rifa\',\'Histórico de rifas e eventos\')">&#128337; Histórico geral</button>')+somentePermissao('rifas_operar','<button class="btn btn-primary" onclick="novaRifa()">+ Nova rifa/evento</button>')+'</div>';
   renderRifas();
 }
+function formaRifa(r,custo=false){
+  if(!r)return 'Dinheiro';
+  const id=custo?r.lancamentoCusId:r.lancamentoArrId;
+  const lanc=id?db.lancamentos.find(l=>l.id===id):null;
+  return lanc?.formaPagamento||(custo?r.formaPagamentoCusto:r.formaPagamentoArrecadacao)||'Dinheiro';
+}
+function campoFormaRifa(id,rotulo,atual='Dinheiro'){
+  const formas=[...new Set(['Dinheiro','PIX','Cartão','Transferência','Boleto','Cheque','Outro',atual])];
+  return '<div class="form-group"><label class="form-label" for="'+id+'">'+rotulo+'</label><select class="form-control" id="'+id+'">'+formas.map(f=>'<option value="'+escapeAttr(f)+'" '+(f===atual?'selected':'')+'>'+escapeHTML(rotuloPagamento(f))+'</option>').join('')+'</select></div>';
+}
+function camposPagamentoRifa(r){
+  return '<div class="form-row">'+campoFormaRifa('rFormaArr','Recebido via',formaRifa(r))+campoFormaRifa('rFormaCus','Custo pago via',formaRifa(r,true))+'</div>';
+}
 function renderRifas(){
   const mes=filtroMes,ano=filtroAno;
   const todas=[...db.rifas].sort((a,b)=>b.data.localeCompare(a.data));
@@ -3325,14 +3338,14 @@ function renderRifas(){
     const res=r.arrecadado-r.custo;
     const historico=somentePermissao('auditoria_visualizar','<button class="btn btn-sm btn-ghost" title="Histórico" onclick="abrirHistoricoRegistro(\'rifa\',\''+r.id+'\',\''+escapeAttr(r.nome||'Rifa/evento')+'\')">&#128337;</button>');
     const excluir=somentePermissao('rifas_admin','<button class="btn btn-sm btn-ghost" title="Excluir" onclick="delRifa(\''+r.id+'\')" style="padding:5px 10px;">&#128465;</button>');
-    return '<div class="card card-sm mb-4"><div class="flex justify-between items-center mb-4"><div><div style="font-weight:500;font-size:15px;">'+escapeHTML(r.nome)+'</div><div class="text-muted">'+fmtData(r.data)+' - <span class="badge badge-azul">'+escapeHTML(r.tipo)+'</span></div></div><div style="display:flex;gap:6px;">'+historico+somentePermissao('rifas_operar','<button class="btn btn-sm btn-outline" title="Editar" onclick="editarRifa(\''+r.id+'\')" style="padding:5px 10px;color:var(--verde);border-color:var(--verde);">&#9999;&#65039;</button>')+excluir+'</div></div><div class="grid-3" style="gap:8px;text-align:center;"><div style="background:var(--verde-bg);padding:10px;border-radius:var(--radius-sm);"><div style="font-size:13px;color:var(--verde);font-weight:600;">'+fmt(r.arrecadado)+'</div><div class="text-muted" style="font-size:11px;">Arrecadado</div></div><div style="background:var(--vermelho-bg);padding:10px;border-radius:var(--radius-sm);"><div style="font-size:13px;color:var(--vermelho);font-weight:600;">'+fmt(r.custo)+'</div><div class="text-muted" style="font-size:11px;">Custo</div></div><div style="background:'+(res>=0?'var(--verde-bg)':'var(--vermelho-bg)')+';padding:10px;border-radius:var(--radius-sm);"><div style="font-size:13px;color:'+(res>=0?'var(--verde)':'var(--vermelho)')+';font-weight:600;">'+fmt(res)+'</div><div class="text-muted" style="font-size:11px;">Resultado</div></div></div></div>';
+    return '<div class="card card-sm mb-4"><div class="flex justify-between items-center mb-4"><div><div style="font-weight:500;font-size:15px;">'+escapeHTML(r.nome)+'</div><div class="text-muted">'+fmtData(r.data)+' - <span class="badge badge-azul">'+escapeHTML(r.tipo)+'</span></div></div><div style="display:flex;gap:6px;">'+historico+somentePermissao('rifas_operar','<button class="btn btn-sm btn-outline" title="Editar" onclick="editarRifa(\''+r.id+'\')" style="padding:5px 10px;color:var(--verde);border-color:var(--verde);">&#9999;&#65039;</button>')+excluir+'</div></div><div class="grid-3" style="gap:8px;text-align:center;"><div style="background:var(--verde-bg);padding:10px;border-radius:var(--radius-sm);"><div style="font-size:13px;color:var(--verde);font-weight:600;">'+fmt(r.arrecadado)+'</div><div class="text-muted" style="font-size:11px;">Arrecadado</div><div class="text-muted" style="font-size:11px;">'+escapeHTML(rotuloPagamento(formaRifa(r)))+'</div></div><div style="background:var(--vermelho-bg);padding:10px;border-radius:var(--radius-sm);"><div style="font-size:13px;color:var(--vermelho);font-weight:600;">'+fmt(r.custo)+'</div><div class="text-muted" style="font-size:11px;">Custo</div><div class="text-muted" style="font-size:11px;">'+escapeHTML(rotuloPagamento(formaRifa(r,true)))+'</div></div><div style="background:'+(res>=0?'var(--verde-bg)':'var(--vermelho-bg)')+';padding:10px;border-radius:var(--radius-sm);"><div style="font-size:13px;color:'+(res>=0?'var(--verde)':'var(--vermelho)')+';font-weight:600;">'+fmt(res)+'</div><div class="text-muted" style="font-size:11px;">Resultado</div></div></div></div>';
   }).join('');
   document.getElementById('pageContent').innerHTML='<div class="page"><div class="grid-3 mb-6"><div class="metric"><div class="metric-label">Total arrecadado</div><div class="metric-value positivo">'+fmt(totArr)+'</div><div class="metric-sub">'+lista.length+' evento(s) em '+mesNome(mes)+'/'+ano+'</div></div><div class="metric"><div class="metric-label">Total de custos</div><div class="metric-value negativo">'+fmt(totCus)+'</div></div><div class="metric"><div class="metric-label">Resultado geral</div><div class="metric-value '+(totRes>=0?'positivo':'negativo')+'">'+fmt(totRes)+'</div></div></div>'+cards+'</div>';
 }
 function novaRifa(){if(!exigirPermissao('rifas_operar','criar rifas e eventos'))return;
   const agora=new Date();
   const dataDefault=(filtroMes===agora.getMonth()+1&&filtroAno===agora.getFullYear())?hoje():String(filtroAno)+'-'+String(filtroMes).padStart(2,'0')+'-01';
-  openModal('Nova rifa / evento','<div class="form-group"><label class="form-label">Nome</label><input type="text" class="form-control" id="rNome" placeholder="Ex: Rifa junina..."></div><div class="form-row"><div class="form-group"><label class="form-label">Tipo</label><select class="form-control" id="rTipo"><option>Rifa</option><option>Evento</option><option>Bingo</option><option>Gincana</option><option>Outro</option></select></div><div class="form-group"><label class="form-label">Data</label><input type="date" class="form-control" id="rData" value="'+dataDefault+'"></div></div><div class="form-row"><div class="form-group"><label class="form-label">Total arrecadado (R$)</label><input type="number" class="form-control" id="rArr" min="0" step="0.01" placeholder="0,00"></div><div class="form-group"><label class="form-label">Custo total (R$)</label><input type="number" class="form-control" id="rCus" min="0" step="0.01" placeholder="0,00"></div></div>','<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="salvarRifa()">Salvar</button>');
+  openModal('Nova rifa / evento','<div class="form-group"><label class="form-label">Nome</label><input type="text" class="form-control" id="rNome" placeholder="Ex: Rifa junina..."></div><div class="form-row"><div class="form-group"><label class="form-label">Tipo</label><select class="form-control" id="rTipo"><option>Rifa</option><option>Evento</option><option>Bingo</option><option>Gincana</option><option>Outro</option></select></div><div class="form-group"><label class="form-label">Data</label><input type="date" class="form-control" id="rData" value="'+dataDefault+'"></div></div><div class="form-row"><div class="form-group"><label class="form-label">Total arrecadado (R$)</label><input type="number" class="form-control" id="rArr" min="0" step="0.01" placeholder="0,00"></div><div class="form-group"><label class="form-label">Custo total (R$)</label><input type="number" class="form-control" id="rCus" min="0" step="0.01" placeholder="0,00"></div></div>'+camposPagamentoRifa(),'<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="salvarRifa()">Salvar</button>');
 }
 function salvarRifa(editId){if(!exigirPermissao('rifas_operar','salvar rifas e eventos'))return;
   const nome=document.getElementById('rNome').value.trim();
@@ -3340,6 +3353,8 @@ function salvarRifa(editId){if(!exigirPermissao('rifas_operar','salvar rifas e e
   const data=document.getElementById('rData').value;
   const arr=parseFloat(document.getElementById('rArr').value)||0;
   const cus=parseFloat(document.getElementById('rCus').value)||0;
+  const formaArr=document.getElementById('rFormaArr').value;
+  const formaCus=document.getElementById('rFormaCus').value;
   if(!nome||!data){alert('Preencha nome e data.');return;}
   if(editId){
     // MODO EDICAO: atualiza rifa e lançamentos vinculados
@@ -3350,10 +3365,10 @@ function salvarRifa(editId){if(!exigirPermissao('rifas_operar','salvar rifas e e
     let liArr=rifa.lancamentoArrId?db.lancamentos.findIndex(l=>l.id===rifa.lancamentoArrId):-1;
     if(arr>0){
       if(liArr>=0){
-        db.lancamentos[liArr]={...db.lancamentos[liArr],data,tipo:'receita',categoria:'Rifa',descricao:tipo+': '+nome,valor:arr};
+        db.lancamentos[liArr]={...db.lancamentos[liArr],data,tipo:'receita',categoria:'Rifa',descricao:tipo+': '+nome,valor:arr,formaPagamento:formaArr};
       } else {
         rifa.lancamentoArrId=uid();
-        db.lancamentos.push({id:rifa.lancamentoArrId,data,tipo:'receita',categoria:'Rifa',descricao:tipo+': '+nome,valor:arr,formaPagamento:'Dinheiro',status:'confirmado'});
+        db.lancamentos.push({id:rifa.lancamentoArrId,data,tipo:'receita',categoria:'Rifa',descricao:tipo+': '+nome,valor:arr,formaPagamento:formaArr,status:'confirmado'});
       }
     } else {
       if(liArr>=0)db.lancamentos.splice(liArr,1);
@@ -3363,23 +3378,23 @@ function salvarRifa(editId){if(!exigirPermissao('rifas_operar','salvar rifas e e
     let liCus=rifa.lancamentoCusId?db.lancamentos.findIndex(l=>l.id===rifa.lancamentoCusId):-1;
     if(cus>0){
       if(liCus>=0){
-        db.lancamentos[liCus]={...db.lancamentos[liCus],data,tipo:'despesa',categoria:'Rifa',descricao:'Custo '+tipo+': '+nome,valor:cus};
+        db.lancamentos[liCus]={...db.lancamentos[liCus],data,tipo:'despesa',categoria:'Rifa',descricao:'Custo '+tipo+': '+nome,valor:cus,formaPagamento:formaCus};
       } else {
         rifa.lancamentoCusId=uid();
-        db.lancamentos.push({id:rifa.lancamentoCusId,data,tipo:'despesa',categoria:'Rifa',descricao:'Custo '+tipo+': '+nome,valor:cus,formaPagamento:'Dinheiro',status:'confirmado'});
+        db.lancamentos.push({id:rifa.lancamentoCusId,data,tipo:'despesa',categoria:'Rifa',descricao:'Custo '+tipo+': '+nome,valor:cus,formaPagamento:formaCus,status:'confirmado'});
       }
     } else {
       if(liCus>=0)db.lancamentos.splice(liCus,1);
       rifa.lancamentoCusId=null;
     }
-    db.rifas[idx]={...rifa,nome,tipo,data,arrecadado:arr,custo:cus};
+    db.rifas[idx]={...rifa,nome,tipo,data,arrecadado:arr,custo:cus,formaPagamentoArrecadacao:formaArr,formaPagamentoCusto:formaCus};
   } else {
     // MODO CRIACAO
     const lancArrId=arr>0?uid():null;
     const lancCusId=cus>0?uid():null;
-    db.rifas.push({id:uid(),nome,tipo,data,arrecadado:arr,custo:cus,lancamentoArrId:lancArrId,lancamentoCusId:lancCusId});
-    if(lancArrId)db.lancamentos.push({id:lancArrId,data,tipo:'receita',categoria:'Rifa',descricao:tipo+': '+nome,valor:arr,formaPagamento:'Dinheiro',status:'confirmado'});
-    if(lancCusId)db.lancamentos.push({id:lancCusId,data,tipo:'despesa',categoria:'Rifa',descricao:'Custo '+tipo+': '+nome,valor:cus,formaPagamento:'Dinheiro',status:'confirmado'});
+    db.rifas.push({id:uid(),nome,tipo,data,arrecadado:arr,custo:cus,formaPagamentoArrecadacao:formaArr,formaPagamentoCusto:formaCus,lancamentoArrId:lancArrId,lancamentoCusId:lancCusId});
+    if(lancArrId)db.lancamentos.push({id:lancArrId,data,tipo:'receita',categoria:'Rifa',descricao:tipo+': '+nome,valor:arr,formaPagamento:formaArr,status:'confirmado'});
+    if(lancCusId)db.lancamentos.push({id:lancCusId,data,tipo:'despesa',categoria:'Rifa',descricao:'Custo '+tipo+': '+nome,valor:cus,formaPagamento:formaCus,status:'confirmado'});
   }
   salvarDB();closeModal();renderRifas();
 }
@@ -3393,7 +3408,7 @@ function editarRifa(id){if(!exigirPermissao('rifas_operar','editar rifas e event
     '<div class="form-row"><div class="form-group"><label class="form-label">Tipo</label><select class="form-control" id="rTipo">'+tipos.map(t=>'<option '+(t===r.tipo?'selected':'')+'>'+t+'</option>').join('')+'</select></div>'+
     '<div class="form-group"><label class="form-label">Data</label><input type="date" class="form-control" id="rData" value="'+(r.data||'')+'"></div></div>'+
     '<div class="form-row"><div class="form-group"><label class="form-label">Total arrecadado (R$)</label><input type="number" class="form-control" id="rArr" value="'+(r.arrecadado||0)+'" min="0" step="0.01"></div>'+
-    '<div class="form-group"><label class="form-label">Custo total (R$)</label><input type="number" class="form-control" id="rCus" value="'+(r.custo||0)+'" min="0" step="0.01"></div></div>',
+    '<div class="form-group"><label class="form-label">Custo total (R$)</label><input type="number" class="form-control" id="rCus" value="'+(r.custo||0)+'" min="0" step="0.01"></div></div>'+camposPagamentoRifa(r),
     '<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="salvarRifa(\'' + id + '\')">&#10003; Salvar alterações</button>'
   );
 }
