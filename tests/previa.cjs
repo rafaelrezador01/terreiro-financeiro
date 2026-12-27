@@ -22,7 +22,7 @@ function sample(){
   });
   const base=day.format(now);
   const data={movimentos,to:base,from:new Date(Date.parse(base)-29*86400000).toISOString().slice(0,10),
-    posicao:{centavos:182455,instante:ago(30),provedor:ago(30),sucesso:ago(24)},
+    posicao:{centavos:182455,aplicadoCentavos:182455,bloqueadoCentavos:0,instante:ago(30),provedor:ago(30),sucesso:ago(24)},
     historico:[24,185,290].map((v,i)=>({instante:ago(v),estado:i===1?'erro':'ok',quantidade:26}))};
   async function local(path){
     if(path==='atualizar-extrato'){

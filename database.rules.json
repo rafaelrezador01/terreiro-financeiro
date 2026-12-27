@@ -197,6 +197,12 @@
               },
               "$outro": {
                 ".validate": false
+              },
+              "aplicadoCentavos": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() <= 9007199254740991 && newData.val() >= -9007199254740991"
+              },
+              "bloqueadoCentavos": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() <= 9007199254740991 && newData.val() >= -9007199254740991"
               }
             },
             "movimentos": {

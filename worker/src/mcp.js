@@ -2,7 +2,7 @@ import {fail,Failure} from './errors.js';
 import {limitedJSON} from './http.js';
 const operations={
   status:['connections/status','openfinance_get_item_status'],
-  detail:['accounts/detail','openfinance_get_accounts_detail'],
+  accounts:['accounts/list','openfinance_list_accounts'],
   balance:['accounts/balance','openfinance_get_account_balance'],
   list:['transactions/list','openfinance_list_transactions']
 };
@@ -36,6 +36,10 @@ export async function readMcp(env,send,wait,op,body,timeout=4000){
         if(!data.result||typeof data.result!=='object'||Array.isArray(data.result)||
           !Object.keys(data.result).length)fail(502,'MCP_FORMATO');
         if(data.warning||data.result.warning)fail(502,'MCP_AVISO');
+        if(data.result.truncated||data.result.provider_incident)fail(502,'MCP_AVISO');
+        if(data.result.errors!=null&&(!Array.isArray(data.result.errors)||data.result.errors.length)){
+          fail(502,'MCP_ERROS_PARCIAIS');
+        }
         // Hipótese de formato até confirmação controlada do payload REST.
         if(['LOGIN_ERROR','OUTDATED'].includes(data.result.status))fail(502,'MCP_REAUTORIZAR');
         if(data.result.status==='UPDATING')fail(503,'MCP_ATUALIZANDO');

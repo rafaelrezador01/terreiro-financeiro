@@ -26,7 +26,7 @@ test('paginação, dois Pix legítimos e sobreposição do mesmo ID',async()=>{
 });
 test('lotes fora de escopo, sem ID ou incompletos não são aceitos',async()=>{
   for(const patch of [{id:''},{id:'../x'},{amount:1.1},{amount:'0.019'},{account_id:randomUUID()},
-    {item_id:randomUUID()},{date:'2026-01-30T02:59:59Z'},{currency:'USD'},{status:'UNKNOWN'}]){
+    {item_id:randomUUID()},{date:'2026-01-30T02:59:59Z'},{currencyCode:'USD'},{status:'UNKNOWN'}]){
     const m=mock();Object.assign(m.rows[0],patch);await assert.rejects(run(m));
   }
   for(const patch of [{rows:[]},{total:9},{total:501},{institution:'outro'},{status:'OUTDATED'}]){
@@ -41,4 +41,44 @@ test('não persiste campos livres da resposta nem CPF',async()=>{
   const row=(await run(m)).rows.get('t_pix01');
   assert.equal(row.documento,undefined);
   assert.equal(row.descricao,'documento …');
+  assert.equal(JSON.stringify(row).includes('NÃO EXPORTAR'),false);
+  assert.equal(row.forma,'PIX');
+  assert.equal(row.nome,'');
+});
+test('o saldo corrente não é somado ao aplicado, bloqueado ou fechamento',async()=>{
+  const m=mock();
+  m.snapshot.blockedBalance='9.80';
+  m.account.balance='888.00';
+  const {posicao}=await run(m);
+  assert.equal(posicao.centavos,21745);
+  assert.equal(posicao.aplicadoCentavos,21745);
+  assert.equal(posicao.bloqueadoCentavos,980);
+  assert.equal(posicao.provedor,Date.parse(m.snapshot.updateDateTime));
+  delete m.snapshot.blockedBalance;
+  delete m.snapshot.automaticallyInvestedBalance;
+  m.balance='-1.02';
+  const negative=(await run(m)).posicao;
+  assert.equal(negative.centavos,-102);
+  assert.ok(!('aplicadoCentavos' in negative)&&!('bloqueadoCentavos' in negative));
+});
+test('valida conta no cabeçalho e rejeita erros parciais e incidentes',async()=>{
+  for(const patch of [{pageAccount:null},{pageAccount:{id:randomUUID()}},{balanceAccount:randomUUID()},
+    {account:{...mock().account,type:'CREDIT'}},{account:{...mock().account,id:randomUUID()}},
+    {errors:[{}]},{incident:true},{totalPages:4}]){
+    await assert.rejects(run(Object.assign(mock(),patch)));
+  }
+  const m=mock();m.pageAccount=env.MCP_ACCOUNT_ID;
+  assert.equal((await run(m)).rows.size,3);
+});
+test('o tipo deve concordar com o sinal do valor',async()=>{
+  for(const [type,amount] of [['DEBIT','1.00'],['CREDIT','-1.00'],['DEBIT','0.00'],['OUTRO','22.00']]){
+    const m=mock();Object.assign(m.rows[0],{type,amount});
+    await assert.rejects(run(m),/SENTIDO_INVALIDO/);
+  }
+});
+test('data UTC original preservada mesmo quando o dia local é anterior',async()=>{
+  const m=mock();m.rows[0].date='2026-03-01T01:20:00.000Z';
+  const row=(await run(m)).rows.get('t_pix01');
+  assert.equal(row.original,m.rows[0].date);
+  assert.equal(intervalo(row.instante).to,'2026-02-28');
 });

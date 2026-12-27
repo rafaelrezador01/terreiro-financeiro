@@ -1,13 +1,16 @@
-// HIPÓTESE de resposta. Exclusivo para testes, sem chamadas ao provedor.
+// Estrutura observada pelo conector, valores sintéticos. Envelope REST provisório.
 import assert from 'node:assert/strict';
 export function simular(item,account,now=Date.now()){
-  const identity={account_id:account,item_id:item};
   const date=new Date(now-60000).toISOString();
-  const one={...identity,id:'pix01',date,currency:'BRL',amount:'65.00',method:'Pix',status:'POSTED',
-    description:'Contribuição',counterparty:'Pessoa de teste'};
+  const one={id:'pix01',date,currencyCode:'BRL',amount:'65.00',type:'CREDIT',operationType:'PIX',status:'POSTED',
+    description:'Contribuição',category:'Categoria fictícia',categoryId:'teste',paymentData:{document:'NÃO EXPORTAR'}};
   const state={
-    rows:[one,{...one,id:'pix02'},{...one,id:'saida',amount:'-12.35',status:'PENDING'}],
-    pages:[],balance:'217.45',status:'UPDATED',institution:'PicPay'
+    rows:[one,{...one,id:'pix02'},{...one,id:'saida',type:'DEBIT',amount:'-12.35',status:'PENDING'}],
+    pages:[],balance:'217.45',status:'UPDATED',institution:'PicPay',
+    account:{account_id:account,id:account,type:'BANK',subtype:'CHECKING_ACCOUNT',currencyCode:'BRL'},
+    pageAccount:{id:account},balanceAccount:account,errors:[],
+    snapshot:{blockedBalance:'0.00',automaticallyInvestedBalance:'217.45',
+      closingBalance:'215.30',currencyCode:'BRL',updateDateTime:date}
   };
   state.fetch=async req=>{
     const url=new URL(req.url);
@@ -18,13 +21,14 @@ export function simular(item,account,now=Date.now()){
     switch(url.pathname){
       case '/api/openfinance/connections/status':
         assert.deepEqual(body,{item});
-        return reply('get_item_status',{item_id:item,status:state.status,updatedAt:date});
-      case '/api/openfinance/accounts/detail':
-        assert.deepEqual(body,{account_ids:[account]});
-        return reply('get_accounts_detail',{...identity,institution:state.institution,currency:'BRL'});
+        return reply('get_item_status',{item_id:item,status:state.status});
+      case '/api/openfinance/accounts/list':
+        assert.deepEqual(body,{item,type:'BANK'});
+        return reply('list_accounts',{item_id:item,bank:state.institution,total:1,results:[state.account]});
       case '/api/openfinance/accounts/balance':
         assert.deepEqual(body,{account_ids:[account]});
-        return reply('get_account_balance',{...identity,currency:'BRL',asOf:date,balance:state.balance});
+        return reply('get_account_balance',{results:[{account_id:state.balanceAccount,
+          balance:{...state.snapshot,balance:state.balance}}],errors:state.errors});
       case '/api/openfinance/transactions/list':{
         assert.equal(body.account_id,account);
         assert.equal(body.page_size,100);
@@ -32,7 +36,9 @@ export function simular(item,account,now=Date.now()){
         assert.equal(Date.parse(body.to)-Date.parse(body.from),29*86400000);
         state.pages.push(body.page);
         const results=state.rows.slice((body.page-1)*100,body.page*100);
-        return reply('list_transactions',{...identity,results,page:body.page,total:state.total??state.rows.length});
+        const total=state.total??state.rows.length;
+        return reply('list_transactions',{account:state.pageAccount,results,page:body.page,total,
+          totalPages:state.totalPages??Math.ceil(total/body.page_size),provider_incident:state.incident});
       }
       default:throw Error('Operação não prevista');
     }

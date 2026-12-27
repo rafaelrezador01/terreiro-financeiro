@@ -19,6 +19,9 @@
 .pp-grid strong{display:block;font-size:clamp(20px,2.2vw,30px);letter-spacing:-.03em;margin:10px 0;overflow-wrap:anywhere}
 .pp-grid small{font-size:14px;font-weight:600}
 .pp-grid span{font-size:12px;opacity:.85}
+.pp-composicao{display:flex;align-items:center;flex-wrap:wrap;gap:10px 28px;margin-top:12px;border-radius:10px;padding:14px 18px;background:#e4eee7;color:var(--muted);font-size:13px}
+.pp-composicao div{display:flex;flex-wrap:wrap;gap:4px 10px}
+.pp-composicao b{color:var(--green)}
 .pp-grid>div:nth-child(2) strong,.pp-in b:last-of-type{color:var(--green)}
 .pp-grid>div:nth-child(3) strong,.pp-out div:last-child b{color:var(--red)}
 .pp-meta,.pp-filters{grid-template-columns:repeat(4,minmax(0,1fr))}

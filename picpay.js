@@ -11,6 +11,11 @@ const reasons={
   MCP_AUTORIZACAO:'O provedor recusou a autorização.',
   MCP_ATUALIZANDO:'O banco ainda está atualizando os dados.',
   MCP_LIMITE:'Limite do provedor atingido. Aguarde antes de tentar novamente.',
+  MCP_ESCOPO:'A conta não corresponde à configuração. Confira o vínculo antes de atualizar.',
+  MCP_ERROS_PARCIAIS:'O provedor retornou dados incompletos. A última posição foi mantida.',
+  MCP_AVISO:'O provedor informou uma indisponibilidade. A última posição foi mantida.',
+  SENTIDO_INVALIDO:'O tipo e o valor de um movimento precisam de revisão. Nenhum dado foi importado.',
+  CONTRATO_PENDENTE:'A consulta real aguarda validação do formato do banco.',
   EXTRATO_VAZIO:'O banco devolveu uma lista vazia. A última posição foi mantida.',
   ID_A_REVISAR:'Movimento sem identificação estável. É preciso revisar o lote.',
   ID_CONFLITANTE:'O banco devolveu informações conflitantes. Revise o lote.',
@@ -38,6 +43,7 @@ export function montar(root,call,signal,demo=false){
       <div><small>Entradas confirmadas</small><strong>—</strong><span>Últimos 30 dias</span></div>
       <div><small>Saídas confirmadas</small><strong>—</strong><span>Últimos 30 dias</span></div>
     </div>
+    <div class="pp-composicao" hidden></div>
     <div class="pp-meta"></div>
     <div class="pp-panel">
       <div class="pp-heading"><h3>Movimentações</h3><span class="pp-range"></span></div>
@@ -104,14 +110,25 @@ export function montar(root,call,signal,demo=false){
     const {posicao:p,movimentos:ms,historico:hist,from,to}=data;
     const cells=$('.pp-grid').children;
     cells[0].querySelector('strong').textContent=p?money(p.centavos):'—';
-    cells[0].querySelector('span').textContent=p?'Posição em '+when(p.instante):'Sem posição';
+    cells[0].querySelector('span').textContent=p?'Conta corrente · BRL':'Sem posição';
+    const comp=$('.pp-composicao');
+    comp.replaceChildren();
+    for(const [titulo,valor] of [['Aplicação automática',p?.aplicadoCentavos],['Valor bloqueado',p?.bloqueadoCentavos]]){
+      if(Number.isSafeInteger(valor)){
+        const linha=node('div');
+        linha.append(node('span','',titulo),node('b','',money(valor)));
+        comp.append(linha);
+      }
+    }
+    comp.hidden=comp.childElementCount===0;
+    if(!comp.hidden)comp.append(node('span','','Valores informativos. Não são somados ao saldo acima.'));
     for(const [i,k] of ['entrada','saida'].entries()){
       const value=ms.filter(m=>m.estado==='POSTED'&&m.sentido===k).reduce((s,m)=>s+m.centavos,0);
       cells[i+1].querySelector('strong').textContent=p&&!data.limitado&&Number.isSafeInteger(value)?money(value):'—';
     }
     $('.pp-range').textContent=fmt(from)+' a '+fmt(to);
     const meta=$('.pp-meta');meta.replaceChildren();
-    for(const [label,time] of [['Última consulta',hist[0]?.instante],['Atualização do provedor',p?.provedor],['Último movimento',ms[0]?.instante],['Último sucesso',p?.sucesso]]){
+    for(const [label,time] of [['Última consulta',hist[0]?.instante],['Posição do banco',p?.provedor],['Último movimento',ms[0]?.instante],['Último sucesso',p?.sucesso]]){
       const div=node('div');div.append(node('span','',label),node('b','',when(time)));meta.append(div);
     }
     for(const key of ['from','to'])Object.assign(field(key),{min:from,max:to});

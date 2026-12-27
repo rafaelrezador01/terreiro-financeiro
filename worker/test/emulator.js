@@ -34,7 +34,7 @@ let extrato=false;
 const [boss,member,inactive,unknown,service]=await Promise.all([false,false,false,false,true].map(account));
 let calls=0;
 let failProvider=false;
-const mf=new Miniflare({
+const options={
   modules:true,script:await bundle(true),compatibilityDate:config.compatibility_date,host:'127.0.0.1',ratelimits,
   bindings:{PICPAY_ATIVO:'true',SONDA_ATIVA:'true',EXTRATO_ATIVO:'true',MCP_ACCOUNT_ID:bankId,SYNC_UID:service.localId,
     SYNC_EMAIL:service.email,SYNC_PASSWORD:service.password,CONTA_INTERNA:'unica',
@@ -47,7 +47,8 @@ const mf=new Miniflare({
     if(failProvider)return Response.json({},{status:403});
     return Response.json({ok:true,tool:'openfinance_get_item_status',result:{item_id:item}});
   }}
-});
+};
+let mf=new Miniflare(options);
 async function check(person,status,route='permissoes'){
   const r=await mf.dispatchFetch('https://local.invalid/v1/'+route,{method:'POST',headers:{
     Authorization:'Bearer '+person.idToken,'Content-Type':'application/json',Origin:'https://rafaelrezador01.github.io'
@@ -106,6 +107,9 @@ try{
   await fixture('picpay/controle/ativo',false);
   await check(boss,403,'verificar-conexao');
   assert.equal(calls,3);
+  // Cada suíte usa sua própria janela de limite por IP, com as cotas originais.
+  await mf.dispose();
+  mf=new Miniflare(options);
   extrato=true;
   await fixture('picpay/controle/ativo',true);
   const tes=await account();
@@ -121,6 +125,9 @@ try{
   await check(tes,429,'atualizar-extrato');
   const first=await check(tes,200,'extrato');
   assert.equal(first.posicao.centavos,21745);
+  assert.equal(first.posicao.aplicadoCentavos,21745);
+  assert.equal(first.posicao.bloqueadoCentavos,0);
+  assert.equal(JSON.stringify(first).includes('NÃO EXPORTAR'),false);
   assert.equal(first.movimentos.length,3);
   await sync(200);
   const repeat=await check(tes,200,'extrato');
@@ -135,6 +142,15 @@ try{
   banco.rows[2].status='PENDING';
   const second=await account();
   await fixture('usuarios_acessos/'+second.localId,{perfil:'usuario',ativo:true,picpayAprovado:true});
+  const originalAccount=banco.pageAccount;
+  banco.pageAccount={id:randomUUID()};
+  await fixture(lock,null);
+  await check(second,502,'atualizar-extrato');
+  const mismatch=await check(second,200,'extrato');
+  assert.deepEqual(mismatch.posicao,updated.posicao);
+  assert.deepEqual(mismatch.movimentos,updated.movimentos);
+  assert.equal(mismatch.historico[0].motivo,'MCP_ESCOPO');
+  banco.pageAccount=originalAccount;
   await fixture(lock,null);
   await check(second,503,'atualizar-extrato');
   const refused=await check(second,200,'extrato');
@@ -148,7 +164,8 @@ try{
   assert.equal(afterFail.historico[0].estado,'erro');
   for(const [path,original] of Object.entries(legacy))assert.deepEqual(await fixture(path),original);
   console.log('OK · 30 dias, bloqueio, dupla importação, pendente → confirmado, retorno vazio e legado intacto');
-  for(let i=0;i<10;i++)await check(unknown,[403,429]);
+  // Uma solicitação de unknown já foi recusada no início do teste de extrato.
+  for(let i=0;i<9;i++)await check(unknown,403);
   await check(unknown,429);
   console.log('OK · workerd + Auth + RTDB locais, autorização, revogação, trava e registro. Banco simulado.');
 }finally{
