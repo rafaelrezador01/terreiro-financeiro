@@ -1,9 +1,10 @@
 import {deadline,Failure,fail} from './errors.js';
 import {limitedJSON} from './http.js';
 import {checkConnection} from './mcp.js';
+import {importar,vinculo} from './extrato.js';
 
 const origin='https://rafaelrezador01.github.io';
-const paths=['/v1/permissoes','/v1/verificar-conexao'];
+const paths=['/v1/permissoes','/v1/verificar-conexao','/v1/extrato','/v1/atualizar-extrato'];
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function reply(status,data){
@@ -40,13 +41,33 @@ export function createWorker({session,send,wait=sleep}){
           const [conciliar,desfazer]=await Promise.all(['conciliar','desfazer'].map(user.permissions));
           return reply(200,{sincronizar:true,conciliar,desfazer});
         }
+        const atualizar=url.pathname===paths[3];
+        if(atualizar||url.pathname===paths[2]){
+          if(env.EXTRATO_ATIVO!=='true')fail(503,'EXTRATO_DESLIGADO');
+          if(!/^[A-Za-z0-9_-]{1,64}$/.test(env.CONTA_INTERNA||''))fail(503,'CONFIGURACAO');
+          if(!atualizar)return reply(200,await user.extrato());
+          // Remover a trava só depois de confirmar o formato real, com autorização.
+          if(!__LOCAL_TEST__)fail(503,'CONTRATO_PENDENTE');
+          if(!uuid.test(env.MCP_ACCOUNT_ID))fail(503,'CONFIGURACAO');
+        }
         if(env.SONDA_ATIVA!=='true')fail(503,'SONDA_DESLIGADA');
         if(!env.SYNC_UID||!env.SYNC_EMAIL||!env.SYNC_PASSWORD||
           !/^[A-Za-z0-9_-]{1,64}$/.test(env.CONTA_INTERNA||'')||
           !uuid.test(env.MCP_ITEM_ID)||!env.MCP_TOKEN?.trim())fail(503,'CONFIGURACAO');
         return session(env,null,async service=>{
           const id=crypto.randomUUID();
-          await service.reserve(id,user.uid);
+          await service.reserve(id,user.uid,atualizar?await vinculo(env.MCP_ACCOUNT_ID):undefined);
+          if(atualizar){
+            try{
+              const batch=await importar(env,send,wait);
+              await service.publish(id,user.uid,batch);
+              return reply(200,{consultadas:batch.rows.size});
+            }catch(err){
+              const code=err instanceof Failure?err.code:'GRAVACAO_RECUSADA';
+              await service.publish(id,user.uid,null,code);
+              throw err;
+            }
+          }
           let ok=false;
           try{
             await checkConnection(env,send,wait);

@@ -2,6 +2,8 @@ import {Miniflare} from 'miniflare';
 import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {bundle} from '../build.js';
+import {simular} from './banco-ficticio.js';
+import {vinculo} from '../src/extrato.js';
 import {readFileSync} from 'node:fs';
 const config=JSON.parse(readFileSync(new URL('../wrangler.jsonc',import.meta.url)));
 const ratelimits=Object.fromEntries(config.ratelimits.map(({name,...opts})=>[name,opts]));
@@ -26,15 +28,19 @@ async function account(service=false){
   return {...u,...credentials};
 }
 const item=randomUUID();
+const bankId=randomUUID();
+const banco=simular(item,bankId);
+let extrato=false;
 const [boss,member,inactive,unknown,service]=await Promise.all([false,false,false,false,true].map(account));
 let calls=0;
 let failProvider=false;
 const mf=new Miniflare({
   modules:true,script:await bundle(true),compatibilityDate:config.compatibility_date,host:'127.0.0.1',ratelimits,
-  bindings:{PICPAY_ATIVO:'true',SONDA_ATIVA:'true',SYNC_UID:service.localId,
+  bindings:{PICPAY_ATIVO:'true',SONDA_ATIVA:'true',EXTRATO_ATIVO:'true',MCP_ACCOUNT_ID:bankId,SYNC_UID:service.localId,
     SYNC_EMAIL:service.email,SYNC_PASSWORD:service.password,CONTA_INTERNA:'unica',
     FIREBASE_WEB_API_KEY:'demo',MCP_ITEM_ID:item,MCP_TOKEN:randomUUID()},
   serviceBindings:{FAKE:async req=>{
+    if(extrato)return banco.fetch(req);
     calls++;
     assert.equal(req.url,'https://api.mcp.ai/api/openfinance/connections/status');
     assert.deepEqual(await req.json(),{item});
@@ -57,12 +63,13 @@ async function check(person,status,route='permissoes'){
 let seeded=false;
 try{
   assert.equal(await fixture(''),null,'Emulador não está vazio');
-  await fixture('',{usuarios_acessos:{
+  const legacy={axe_financeiro:{lancamentos:{manual:{valor:65}}},app_banco:{transacoes:{ofx:{valor:65}}}};
+  await fixture('',{...legacy,usuarios_acessos:{
     [boss.localId]:{perfil:'supremo',ativo:true},
     [member.localId]:{perfil:'usuario',ativo:true,picpayAprovado:true},
     [inactive.localId]:{perfil:'usuario',ativo:false}
   },picpay:{
-    controle:{ativo:true,conta:'unica',sincronizador:service.localId},
+    controle:{ativo:true,conta:'unica',sincronizador:service.localId,vinculo:await vinculo(bankId)},
     autorizacoes:{conciliar:true,desfazer:true,sincronizar:true}
   }});
   seeded=true;
@@ -99,6 +106,48 @@ try{
   await fixture('picpay/controle/ativo',false);
   await check(boss,403,'verificar-conexao');
   assert.equal(calls,3);
+  extrato=true;
+  await fixture('picpay/controle/ativo',true);
+  const tes=await account();
+  await fixture('usuarios_acessos/'+tes.localId,{perfil:'usuario',ativo:true,picpayAprovado:true});
+  const sync=async status=>{
+    await fixture(lock,null);
+    return check(tes,status,'atualizar-extrato');
+  };
+  await check(member,403,'extrato');
+  await check(unknown,403,'atualizar-extrato');
+  assert.equal((await check(tes,200,'extrato')).posicao,null);
+  assert.equal((await sync(200)).consultadas,3);
+  await check(tes,429,'atualizar-extrato');
+  const first=await check(tes,200,'extrato');
+  assert.equal(first.posicao.centavos,21745);
+  assert.equal(first.movimentos.length,3);
+  await sync(200);
+  const repeat=await check(tes,200,'extrato');
+  assert.deepEqual(first.movimentos,repeat.movimentos);
+  assert.equal(repeat.historico.length,2);
+  banco.rows[2].status='POSTED';
+  await sync(200);
+  const updated=await check(tes,200,'extrato');
+  assert.ok(updated.movimentos.every(t=>t.estado==='POSTED'));
+  banco.balance='0.00';
+  // Regressão de confirmado para pendente deve recusar a atualização inteira.
+  banco.rows[2].status='PENDING';
+  const second=await account();
+  await fixture('usuarios_acessos/'+second.localId,{perfil:'usuario',ativo:true,picpayAprovado:true});
+  await fixture(lock,null);
+  await check(second,503,'atualizar-extrato');
+  const refused=await check(second,200,'extrato');
+  assert.deepEqual(refused.posicao,updated.posicao);
+  assert.deepEqual(refused.movimentos,updated.movimentos);
+  banco.rows=[];
+  await sync(502);
+  const afterFail=await check(tes,200,'extrato');
+  assert.deepEqual(afterFail.movimentos,updated.movimentos);
+  assert.deepEqual(afterFail.posicao,updated.posicao);
+  assert.equal(afterFail.historico[0].estado,'erro');
+  for(const [path,original] of Object.entries(legacy))assert.deepEqual(await fixture(path),original);
+  console.log('OK · 30 dias, bloqueio, dupla importação, pendente → confirmado, retorno vazio e legado intacto');
   for(let i=0;i<10;i++)await check(unknown,[403,429]);
   await check(unknown,429);
   console.log('OK · workerd + Auth + RTDB locais, autorização, revogação, trava e registro. Banco simulado.');

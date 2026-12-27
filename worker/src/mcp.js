@@ -1,9 +1,18 @@
 import {fail,Failure} from './errors.js';
 import {limitedJSON} from './http.js';
-const endpoint='https://api.mcp.ai/api/openfinance/connections/status';
+const operations={
+  status:['connections/status','openfinance_get_item_status'],
+  detail:['accounts/detail','openfinance_get_accounts_detail'],
+  balance:['accounts/balance','openfinance_get_account_balance'],
+  list:['transactions/list','openfinance_list_transactions']
+};
 
-// Apenas consulta de estado por item fixo. Nunca chama sync nem devolve o corpo.
 export async function checkConnection(env,send,wait,timeout=4000){
+  await readMcp(env,send,wait,'status',{item:env.MCP_ITEM_ID},timeout);
+}
+export async function readMcp(env,send,wait,op,body,timeout=4000){
+  const [path,tool]=operations[op];
+  const endpoint='https://api.mcp.ai/api/openfinance/'+path;
   for(let attempt=0;attempt<2;attempt++){
     const abort=new AbortController();
     const timer=setTimeout(()=>abort.abort(),timeout);
@@ -11,7 +20,7 @@ export async function checkConnection(env,send,wait,timeout=4000){
       const response=await send(endpoint,{
         method:'POST',redirect:'manual',signal:abort.signal,
         headers:{Authorization:'Bearer '+env.MCP_TOKEN,'Content-Type':'application/json'},
-        body:JSON.stringify({item:env.MCP_ITEM_ID})
+        body:JSON.stringify(body)
       });
       if(response.status!==200){
         void response.body?.cancel().catch(()=>{});
@@ -20,8 +29,8 @@ export async function checkConnection(env,send,wait,timeout=4000){
         if(response.status<500)fail(502,'MCP_RECUSOU');
         if(attempt)fail(502,'MCP_INDISPONIVEL');
       }else{
-        const data=await limitedJSON(response,32768,502,'MCP_FORMATO');
-        if(data?.ok!==true||data.tool!=='openfinance_get_item_status')fail(502,'MCP_RESPOSTA');
+        const data=await limitedJSON(response,op==='list'?131072:32768,502,'MCP_FORMATO');
+        if(data?.ok!==true||data.tool!==tool)fail(502,'MCP_RESPOSTA');
         // A especificação pública não define os campos internos de result.
         // Um envelope reconhecido não comprova consentimento nem saldo atualizado.
         if(!data.result||typeof data.result!=='object'||Array.isArray(data.result)||
@@ -32,7 +41,7 @@ export async function checkConnection(env,send,wait,timeout=4000){
         if(data.result.status==='UPDATING')fail(503,'MCP_ATUALIZANDO');
         if('error' in data.result)fail(502,'MCP_RESPOSTA');
         if('item_id' in data.result&&data.result.item_id!==env.MCP_ITEM_ID)fail(502,'MCP_ESCOPO');
-        return;
+        return data.result;
       }
     }catch(e){
       if(abort.signal.aborted)fail(504,'MCP_TIMEOUT');

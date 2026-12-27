@@ -146,6 +146,9 @@
             },
             "autorUid": {
               ".validate": "newData.isString() && newData.val().length <= 128"
+            },
+            "vinculo": {
+              ".validate": "newData.isString() && newData.val().length === 64 && newData.val() === root.child('picpay/controle/vinculo').val()"
             }
           },
           "sondas": {
@@ -163,6 +166,102 @@
               },
               "autorUid": {
                 ".validate": "newData.isString() && newData.val().length <= 128"
+              }
+            }
+          },
+          "extrato": {
+            "posicao": {
+              ".read": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true && (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'supremo' || (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'usuario' && root.child('usuarios_acessos').child(auth.uid).child('picpayAprovado').val() === true)) && root.child('picpay/controle/ativo').val() === true && root.child('picpay/controle/conta').val() === $conta",
+              ".write": "auth != null && auth.token.picpay_sync === true && auth.uid === root.child('picpay/controle/sincronizador').val() && !root.child('usuarios_acessos').child(auth.uid).exists() && root.child('picpay/controle/ativo').val() === true && root.child('picpay/controle/conta').val() === $conta && newData.exists() && root.child('picpay/controle/vinculo').isString() && root.child('picpay/contas').child($conta).child('ultimaSonda').child('vinculo').val() === root.child('picpay/controle/vinculo').val() && root.child('picpay/contas').child($conta).child('ultimaSonda').child('instante').val() > now - 60000 && root.child('usuarios_acessos').child(root.child('picpay/contas').child($conta).child('ultimaSonda').child('autorUid').val()).child('ativo').val() === true && (root.child('usuarios_acessos').child(root.child('picpay/contas').child($conta).child('ultimaSonda').child('autorUid').val()).child('perfil').val() === 'supremo' || root.child('usuarios_acessos').child(root.child('picpay/contas').child($conta).child('ultimaSonda').child('autorUid').val()).child('picpayAprovado').val() === true)",
+              ".validate": "newData.hasChildren([\"centavos\",\"instante\",\"provedor\",\"sucesso\",\"lote\",\"from\",\"to\"]) && (newData.child('lote').val() === root.child('picpay/contas').child($conta).child('ultimaSonda').child('id').val() && (!data.exists() || (newData.child('instante').val() >= data.child('instante').val() && newData.child('provedor').val() >= data.child('provedor').val())))",
+              "centavos": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() <= 9007199254740991 && newData.val() >= -9007199254740991"
+              },
+              "instante": {
+                ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() % 1 === 0"
+              },
+              "provedor": {
+                ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() % 1 === 0"
+              },
+              "sucesso": {
+                ".validate": "newData.val() === now"
+              },
+              "lote": {
+                ".validate": "newData.isString() && newData.val().length <= 120"
+              },
+              "from": {
+                ".validate": "newData.isString() && newData.val().length <= 120"
+              },
+              "to": {
+                ".validate": "newData.isString() && newData.val().length <= 120"
+              },
+              "$outro": {
+                ".validate": false
+              }
+            },
+            "movimentos": {
+              ".indexOn": [
+                "instante"
+              ],
+              ".read": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true && (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'supremo' || (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'usuario' && root.child('usuarios_acessos').child(auth.uid).child('picpayAprovado').val() === true)) && root.child('picpay/controle/ativo').val() === true && root.child('picpay/controle/conta').val() === $conta && query.orderByChild === 'instante' && query.limitToLast != null && query.limitToLast <= 501",
+              "$id": {
+                ".write": "auth != null && auth.token.picpay_sync === true && auth.uid === root.child('picpay/controle/sincronizador').val() && !root.child('usuarios_acessos').child(auth.uid).exists() && root.child('picpay/controle/ativo').val() === true && root.child('picpay/controle/conta').val() === $conta && newData.exists() && root.child('picpay/controle/vinculo').isString() && root.child('picpay/contas').child($conta).child('ultimaSonda').child('vinculo').val() === root.child('picpay/controle/vinculo').val() && root.child('picpay/contas').child($conta).child('ultimaSonda').child('instante').val() > now - 60000 && root.child('usuarios_acessos').child(root.child('picpay/contas').child($conta).child('ultimaSonda').child('autorUid').val()).child('ativo').val() === true && (root.child('usuarios_acessos').child(root.child('picpay/contas').child($conta).child('ultimaSonda').child('autorUid').val()).child('perfil').val() === 'supremo' || root.child('usuarios_acessos').child(root.child('picpay/contas').child($conta).child('ultimaSonda').child('autorUid').val()).child('picpayAprovado').val() === true)",
+                ".validate": "newData.hasChildren([\"centavos\",\"sentido\",\"instante\",\"original\",\"estado\",\"nome\",\"descricao\",\"forma\",\"categoria\"]) && ($id.matches(/^t_[A-Za-z0-9_-]{1,128}$/) && (!data.exists() || data.child('estado').val() === 'PENDING' || data.child('estado').val() === newData.child('estado').val() || (data.child('estado').val() === 'POSTED' && newData.child('estado').val() === 'REVERSED')))",
+                "centavos": {
+                  ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() > 0 && newData.val() <= 9007199254740991"
+                },
+                "sentido": {
+                  ".validate": "newData.val() === 'entrada' || newData.val() === 'saida'"
+                },
+                "instante": {
+                  ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() % 1 === 0"
+                },
+                "original": {
+                  ".validate": "newData.isString() && newData.val().length <= 120"
+                },
+                "estado": {
+                  ".validate": "newData.val() === 'PENDING' || newData.val() === 'POSTED' || newData.val() === 'REVERSED'"
+                },
+                "nome": {
+                  ".validate": "newData.isString() && newData.val().length <= 120"
+                },
+                "descricao": {
+                  ".validate": "newData.isString() && newData.val().length <= 120"
+                },
+                "forma": {
+                  ".validate": "newData.isString() && newData.val().length <= 120"
+                },
+                "categoria": {
+                  ".validate": "newData.isString() && newData.val().length <= 120"
+                },
+                "$outro": {
+                  ".validate": false
+                }
+              }
+            },
+            "historico": {
+              ".indexOn": [
+                "instante"
+              ],
+              ".read": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true && (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'supremo' || (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'usuario' && root.child('usuarios_acessos').child(auth.uid).child('picpayAprovado').val() === true)) && root.child('picpay/controle/ativo').val() === true && root.child('picpay/controle/conta').val() === $conta && query.orderByChild === 'instante' && query.limitToLast != null && query.limitToLast <= 10",
+              "$id": {
+                ".write": "auth != null && auth.token.picpay_sync === true && auth.uid === root.child('picpay/controle/sincronizador').val() && !root.child('usuarios_acessos').child(auth.uid).exists() && root.child('picpay/controle/ativo').val() === true && root.child('picpay/controle/conta').val() === $conta && newData.exists() && root.child('picpay/controle/vinculo').isString() && root.child('picpay/contas').child($conta).child('ultimaSonda').child('vinculo').val() === root.child('picpay/controle/vinculo').val() && root.child('picpay/contas').child($conta).child('ultimaSonda').child('instante').val() > now - 60000 && root.child('usuarios_acessos').child(root.child('picpay/contas').child($conta).child('ultimaSonda').child('autorUid').val()).child('ativo').val() === true && (root.child('usuarios_acessos').child(root.child('picpay/contas').child($conta).child('ultimaSonda').child('autorUid').val()).child('perfil').val() === 'supremo' || root.child('usuarios_acessos').child(root.child('picpay/contas').child($conta).child('ultimaSonda').child('autorUid').val()).child('picpayAprovado').val() === true) && !data.exists() && $id === root.child('picpay/contas').child($conta).child('ultimaSonda').child('id').val()",
+                ".validate": "newData.hasChildren([\"instante\",\"estado\",\"quantidade\"]) && (true)",
+                "instante": {
+                  ".validate": "newData.val() === now"
+                },
+                "estado": {
+                  ".validate": "newData.val() === 'ok' || newData.val() === 'erro'"
+                },
+                "motivo": {
+                  ".validate": "newData.isString() && newData.val().length <= 120"
+                },
+                "quantidade": {
+                  ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 500 && newData.val() % 1 === 0"
+                },
+                "$outro": {
+                  ".validate": false
+                }
               }
             }
           }

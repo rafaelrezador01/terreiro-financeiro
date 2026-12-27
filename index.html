@@ -19,6 +19,8 @@ body{font-family:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;backgroun
 .sidebar-sub{font-size:12px;color:rgba(255,255,255,0.6);margin-top:4px;}
 .sidebar-nav{flex:1;padding:16px 0;overflow-y:auto;}
 .nav-item{display:flex;align-items:center;gap:12px;padding:12px 20px;cursor:pointer;color:rgba(255,255,255,0.75);font-size:14px;font-weight:400;transition:all .2s;border-left:3px solid transparent;}
+#navPicPay{background-color:transparent;width:100%;border:0;border-left:3px solid transparent;font-family:inherit;text-align:left}
+#navPicPay:hover,#navPicPay.active{background:rgba(255,255,255,.15);color:white;border-left-color:#d8f3dc}
 .nav-item:hover{background:rgba(255,255,255,0.1);color:#fff;}
 .nav-item.active{background:rgba(255,255,255,0.15);color:#fff;border-left-color:#d8f3dc;font-weight:500;}
 .nav-icon{font-size:18px;width:22px;text-align:center;}
@@ -1021,6 +1023,7 @@ button,input,select,textarea,.btn,.chip,.form-control{font-family:inherit;letter
     <div class="nav-item" data-page="trabalhadores" onclick="navigate('trabalhadores')"><span class="nav-icon">&#127807;</span> Trabalhadores</div>
     <div class="nav-item" data-page="relatorios" onclick="navigate('relatorios')"><span class="nav-icon">&#128202;</span> Relatórios</div>
     <div class="nav-item" id="navAppBanco" data-page="appBanco" onclick="navigate('appBanco')" hidden><span class="nav-icon">&#127974;</span> App Banco</div>
+    <button type="button" class="nav-item" id="navPicPay" data-page="picpay" onclick="navigate('picpay')" hidden style="display:none"><span class="nav-icon">↔</span> Banco PicPay</button>
     <div class="nav-item" id="navConfiguracoes" data-page="configuracoes" onclick="navigate('configuracoes')" hidden><span class="nav-icon">&#9881;</span> Configurações</div>
   </nav>
   <div class="sidebar-footer">
@@ -1076,7 +1079,7 @@ const firebaseConfig={
 };
 
 // Integração externa opcional. A importação local OFX/CSV é independente.
-const configPicPay = Object.freeze({ ativa: false });
+const configPicPay = Object.freeze({ ativa: false, origemWorker: '' });
 function criarControlePicPay(config) {
   let ativo = config?.ativa === true;
   const cancelamento = new AbortController();
@@ -1095,6 +1098,47 @@ function criarControlePicPay(config) {
 }
 const picPay = criarControlePicPay(configPicPay);
 // Fim do controle PicPay
+let telaPicPay=null;
+function podeVerPicPay(){
+  return picPay.ativo && perfilAcessoAtual.ativo===true &&
+    (isSupremo()||perfilAcessoAtual.picpayAprovado===true);
+}
+function sairPicPay(){
+  telaPicPay?.abort();
+  telaPicPay=null;
+}
+async function abrirPicPay(){
+  const user=firebaseAuth.currentUser;
+  const root=document.getElementById('pageContent');
+  root.textContent='Carregando o extrato…';
+  const controller=telaPicPay=new AbortController();
+  const signal=controller.signal;
+  try{
+    const origem=new URL(configPicPay.origemWorker);
+    if(origem.protocol!=='https:'||origem.origin!==configPicPay.origemWorker)throw Error();
+    if(!document.getElementById('picpay-estilos')){
+      const css=document.createElement('link');
+      css.id='picpay-estilos';css.rel='stylesheet';css.href='./picpay.css';
+      document.head.append(css);
+    }
+    const {montar}=await import('./picpay.js');
+    if(signal.aborted)return;
+    const call=path=>picPay.executar(async stop=>{
+      if(!user||firebaseAuth.currentUser!==user||!podeVerPicPay())throw Object.assign(Error(),{blocked:true});
+      const token=await user.getIdToken();
+      const response=await fetch(origem.origin+'/v1/'+path,{
+        method:'POST',redirect:'error',credentials:'omit',cache:'no-store',
+        signal:AbortSignal.any([signal,stop,AbortSignal.timeout(58000)]),
+        headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}'
+      });
+      if(response.status===401||response.status===403)throw Object.assign(Error(),{blocked:true});
+      const body=await response.json();
+      if(!response.ok)throw Object.assign(Error(body.erro),{blocked:['DESLIGADO','EXTRATO_DESLIGADO'].includes(body.erro)});
+      return body;
+    });
+    await montar(root,call,signal);
+  }catch{if(!signal.aborted)root.textContent='Extrato indisponível. Os demais módulos continuam disponíveis.';}
+}
 const firebaseApp=initializeApp(firebaseConfig);
 const firebaseAuth=getAuth(firebaseApp);
 const firebaseDB=getDatabase(firebaseApp);
@@ -1248,6 +1292,10 @@ function aplicarPerfilNaInterface(){
   if(navRelatorios)navRelatorios.hidden=!temPermissao('relatorios_visualizar');
   const navAppBanco=document.getElementById('navAppBanco');
   if(navAppBanco)navAppBanco.hidden=!podeVerAppBanco();
+  const pp=document.getElementById('navPicPay');
+  pp.hidden=!podeVerPicPay();
+  pp.style.display=pp.hidden?'none':'flex';
+  if(pp.hidden&&paginaAtual==='picpay')navigate('dashboard');
 }
 function iniciarEscutaPerfilAcesso(user){
   if(_pararEscutaPerfil){_pararEscutaPerfil();_pararEscutaPerfil=null;}
@@ -1557,13 +1605,15 @@ function atualizarSeletorGlobal(){
   if(sm)sm.value=filtroMes;
   if(sa)sa.value=filtroAno;
   const fg=document.getElementById('filtroGlobal');
-  if(fg)fg.style.display=(paginaAtual==='trabalhadores'||paginaAtual==='configuracoes')?'none':'flex';
+  if(fg)fg.style.display=(paginaAtual==='trabalhadores'||paginaAtual==='configuracoes'||paginaAtual==='picpay')?'none':'flex';
 }
 function toggleSidebar(){const s=document.getElementById('sidebar');const o=document.getElementById('overlayBg');const aberto=!s.classList.contains('open');s.classList.toggle('open',aberto);o.style.display=aberto?'block':'none';const h=document.querySelector('.hamburger');if(h)h.setAttribute('aria-expanded',String(aberto));}
 function closeSidebar(){document.getElementById('sidebar').classList.remove('open');document.getElementById('overlayBg').style.display='none';const h=document.querySelector('.hamburger');if(h)h.setAttribute('aria-expanded','false');}
 
 const titulos={dashboard:'Dashboard',mensalidades:'Mensalidades',lancamentos:'Lançamentos',cantina:'Cantina',devedores:'Devedores',rifas:'Rifas e Eventos',trabalhadores:'Trabalhadores',relatorios:'Relatórios',appBanco:'App Banco',configuracoes:'Configurações'};
 function navigate(page){
+  sairPicPay();
+  if(page==='picpay'&&!podeVerPicPay())page='dashboard';
   if(page==='configuracoes'&&!isSupremo()){notificar('warning','Acesso restrito','Configurações são exclusivas do perfil Supremo.');page='dashboard';}
   if(page==='relatorios'&&!temPermissao('relatorios_visualizar')){notificar('warning','Permissão necessária','Seu acesso não possui permissão para visualizar relatórios.');page='dashboard';}
   if(page==='appBanco'&&!podeVerAppBanco()){notificar('warning','Permissão necessária','Seu acesso não possui permissão para visualizar o App Banco.');page='dashboard';}
@@ -1576,6 +1626,11 @@ function navigate(page){
   document.getElementById('topbarActions').innerHTML='';
   closeSidebar();
   atualizarSeletorGlobal();
+  if(page==='picpay'){
+    document.getElementById('pageTitle').textContent='Banco PicPay';
+    abrirPicPay();
+    return;
+  }
   const pages={dashboard:pgDashboard,mensalidades:pgMensalidades,lancamentos:pgLancamentos,cantina:pgCantina,devedores:pgDevedores,rifas:pgRifas,trabalhadores:pgTrabalhadores,relatorios:pgRelatorios,appBanco:pgAppBanco,configuracoes:pgConfiguracoes};
   if(pages[page])pages[page]();
 }
@@ -1722,6 +1777,7 @@ async function sair(){
 }
 
 function encerrarAplicativoLocal(){
+  sairPicPay();
   if(_pararEscutaDB){
     _pararEscutaDB();
     _pararEscutaDB=null;
