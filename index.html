@@ -1075,6 +1075,26 @@ const firebaseConfig={
   appId:"1:284671942894:web:077bdc24ba801aa3f113ff"
 };
 
+// Integração externa opcional. A importação local OFX/CSV é independente.
+const configPicPay = Object.freeze({ ativa: false });
+function criarControlePicPay(config) {
+  let ativo = config?.ativa === true;
+  const cancelamento = new AbortController();
+  return Object.freeze({
+    get ativo() { return ativo; },
+    async executar(operacao) {
+      if (!ativo) return;
+      const resultado = await operacao(cancelamento.signal);
+      if (ativo) return resultado;
+    },
+    desativar() {
+      ativo = false;
+      cancelamento.abort();
+    }
+  });
+}
+const picPay = criarControlePicPay(configPicPay);
+// Fim do controle PicPay
 const firebaseApp=initializeApp(firebaseConfig);
 const firebaseAuth=getAuth(firebaseApp);
 const firebaseDB=getDatabase(firebaseApp);
