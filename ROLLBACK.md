@@ -10,7 +10,12 @@ Desenvolver em `desenvolvimento-picpay`. Não publicar sem autorização express
 
 ## Desligamento
 
-1. A configuração `configPicPay.ativa` em index.html começa em false. Somente
+1. Nas regras da Etapa 2, a ausência de `picpay/controle/ativo` ou qualquer
+   valor diferente de true impede o acesso ao novo módulo. Em recuperação
+   autorizada, desativar primeiro no servidor, colocar esse controle em false
+   e validar a recusa de leituras e de sincronização. Manter o controle
+   de aprovação do Supremo. Não restaurar as regras antigas de autoativação.
+   A configuração `configPicPay.ativa` em index.html começa em false. Somente
    o booleano true habilita o controle. Não há cliente PicPay, sincronização
    nem tarefa de servidor nesta versão. Manter OFX/CSV independente.
 2. Toda futura chamada externa deve passar por `picPay.executar(signal => ...)`,
@@ -44,8 +49,11 @@ Desenvolver em `desenvolvimento-picpay`. Não publicar sem autorização express
   somente dados fictícios para testes funcionais. Exigir login sintético,
   recusa de escrita anônima e preservação de lançamentos posteriores.
   Executar `node tests/picpay.cjs` na branch de desenvolvimento.
-- Validar separadamente o Auth completo em projeto de homologação isolado.
-  Não substituir usuários reais. Sem equivalência documentada, bloquear a publicação.
+- Repetir o teste da matriz de acesso conforme ETAPA-2.md usando exclusivamente
+  emuladores descartáveis. Não criar outro projeto Firebase. Verificar no
+  Auth Emulator os campos suportados e documentar diferenças por leitura da
+  configuração. Não substituir usuários reais. Sem equivalência documentada,
+  bloquear a publicação.
   Se houver intervalo até a implantação, repetir a captura e a validação.
 
 ## Voltar o código sem retroceder os dados
@@ -63,7 +71,11 @@ git restore --source=pre-integracao-picpay -- index.html
 git diff -- index.html
 ```
 
-3. Se houver correções independentes posteriores, reverter apenas os commits da
+3. A versão original tenta autoativar perfis no primeiro acesso. Nunca liberar
+   essa operação ao recuperar o código. Preservar a validação de acesso e a
+   tela de aprovação da Etapa 2 se já estiverem implantadas. Uma restauração
+   literal de index.html serve para comparação isolada, não para publicar
+   automaticamente. Se houver correções independentes posteriores, reverter apenas os commits da
    integração em ordem inversa com git revert e preservar as correções.
    Revisar arquivos adicionais, dependências e serviços. Não usar force push.
    Testar login, consultas, relatórios e OFX/CSV em homologação com dados

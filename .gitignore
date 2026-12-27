@@ -1,0 +1,14 @@
+# Material exclusivamente local
+.firebase/
+.firebaserc
+*-debug.log*
+*.dpapi
+*.bundle
+*.env
+.env.*
+.dev.vars*
+*serviceAccount*.json
+*firebase-adminsdk*.json
+backups/
+exports/
+node_modules/

@@ -1216,7 +1216,8 @@ function dadosPerfilNormalizados(dados,user){
   const perfilNormalizado=String(dados?.perfil||'usuario').trim().toLowerCase();
   return{
     perfil:perfilNormalizado==='supremo'?'supremo':'usuario',
-    ativo:dados?.ativo!==false,
+    ativo:dados?.ativo===true,
+    picpayAprovado:dados?.picpayAprovado===true,
     nome:dados?.nome||user?.displayName||'',
     email:dados?.email||user?.email||'',
     uid:user?.uid||'',
@@ -1225,20 +1226,15 @@ function dadosPerfilNormalizados(dados,user){
 }
 async function carregarPerfilAcesso(user){
   const perfilRef=ref(firebaseDB,'usuarios_acessos/'+user.uid);
-  let snap=await get(perfilRef);
-  let dados=snap.val();
+  const snap=await get(perfilRef);
   if(!snap.exists()){
-    const novoPerfil={
-      perfil:'usuario',ativo:true,nome:user.displayName||'',email:user.email||'',criadoEm:Date.now()
-    };
-    try{
-      await update(perfilRef,novoPerfil);
-      dados=novoPerfil;
-    }catch(erro){
-      console.warn('O perfil ainda não foi cadastrado em usuarios_acessos:',erro);
-      dados=novoPerfil;
-    }
+    await update(perfilRef,{
+      perfil:'usuario',ativo:false,pendente:true,email:user.email||'',criadoEm:Date.now()
+    });
+    throw new Error('AGUARDA_APROVACAO');
   }
+  const dados=snap.val();
+  if(dados.pendente===true)throw new Error('AGUARDA_APROVACAO');
   perfilAcessoAtual=dadosPerfilNormalizados(dados,user);
   if(!perfilAcessoAtual.ativo)throw new Error('ACESSO_DESATIVADO');
   return perfilAcessoAtual;
@@ -1257,7 +1253,7 @@ function iniciarEscutaPerfilAcesso(user){
   if(_pararEscutaPerfil){_pararEscutaPerfil();_pararEscutaPerfil=null;}
   const perfilRef=ref(firebaseDB,'usuarios_acessos/'+user.uid);
   _pararEscutaPerfil=onValue(perfilRef,snapshot=>{
-    if(!snapshot.exists())return;
+    if(!snapshot.exists()){signOut(firebaseAuth).catch(()=>{});return;}
     const anterior=JSON.stringify(perfilAcessoAtual);
     const podiaVerAuditoria=temPermissao('auditoria_visualizar');
     const podiaVerBanco=podeVerAppBanco();
@@ -1275,7 +1271,7 @@ function iniciarEscutaPerfilAcesso(user){
       const pages={dashboard:pgDashboard,mensalidades:pgMensalidades,lancamentos:pgLancamentos,cantina:pgCantina,devedores:pgDevedores,rifas:pgRifas,trabalhadores:pgTrabalhadores,relatorios:pgRelatorios,appBanco:pgAppBanco,configuracoes:pgConfiguracoes};
       if(pages[paginaAtual])pages[paginaAtual]();
     }
-  },erro=>console.error('Falha ao atualizar permissões em tempo real:',erro));
+  },()=>{signOut(firebaseAuth).catch(()=>{});});
 }
 function carregarAuditoriaPorPerfil(){
   if(_pararEscutaAuditoria){_pararEscutaAuditoria();_pararEscutaAuditoria=null;}
@@ -4044,7 +4040,7 @@ function pgConfiguracoes(){
       '<div class="card config-intro">'+
         '<div class="section-title" style="margin-bottom:8px;">Permissões dos usuários</div>'+
         '<p class="text-muted" style="line-height:1.55;">Ative ou desative as ações permitidas para cada login. As alterações são salvas imediatamente e passam a valer em tempo real. O acesso Supremo sempre possui todas as permissões.</p>'+
-        '<div class="alert alert-amarelo" style="margin-top:16px;margin-bottom:0;">Usuários criados no Firebase Authentication aparecem aqui depois do primeiro login no sistema.</div>'+
+        '<div class="alert alert-amarelo" style="margin-top:16px;margin-bottom:0;">Novos usuários aguardam aprovação após o primeiro login. Confirme a identidade por outro canal antes de aprovar. A aprovação inclui o PicPay quando a integração for ativada. Para contas antigas, confirme o acesso ao PicPay individualmente.</div>'+
       '</div>'+
       '<div id="configUsuariosStatus" class="alert alert-azul" style="background:var(--azul-bg);color:var(--azul);">Carregando usuários...</div>'+
       '<div class="config-users" id="configUsuariosLista"></div>'+
@@ -4063,7 +4059,7 @@ function renderUsuariosConfiguracao(){
   const lista=document.getElementById('configUsuariosLista');
   const status=document.getElementById('configUsuariosStatus');
   if(!lista||!status)return;
-  const usuarios=Object.entries(_usuariosConfigCache).map(([uid,dados])=>({uid,...(dados||{})})).sort((a,b)=>{
+  const usuarios=Object.entries(_usuariosConfigCache).map(([uid,dados])=>({...dados,uid})).sort((a,b)=>{
     if(a.perfil==='supremo'&&b.perfil!=='supremo')return-1;
     if(b.perfil==='supremo'&&a.perfil!=='supremo')return 1;
     return String(a.nome||a.email||'').localeCompare(String(b.nome||b.email||''),'pt-BR');
@@ -4074,7 +4070,7 @@ function renderUsuariosConfiguracao(){
   lista.innerHTML=usuarios.map(usuario=>{
     const proprio=usuario.uid===firebaseAuth.currentUser?.uid;
     const supremo=String(usuario.perfil||'').trim().toLowerCase()==='supremo';
-    const bloqueado=usuario.ativo===false;
+    const bloqueado=usuario.ativo!==true;
     const permissoes=permissoesEfetivasUsuario(usuario);
     const switches=DEFINICOES_PERMISSOES.map(def=>
       '<div class="permission-row">'+
@@ -4089,10 +4085,11 @@ function renderUsuariosConfiguracao(){
         '<div><div class="config-user-name">'+escapeHTML(usuario.nome||'Usuário sem nome')+(proprio?' <span class="badge badge-azul">Seu acesso</span>':'')+'</div><div class="config-user-email">'+escapeHTML(usuario.email||usuario.uid)+'</div></div>'+
         '<div class="config-user-actions">'+
           '<span class="badge '+(supremo?'badge-amarelo':'badge-cinza')+'">'+(supremo?'Supremo':'Usuário')+'</span>'+
-          '<span class="config-status '+(bloqueado?'inativo':'')+'"><span class="config-status-dot"></span>'+(bloqueado?'Bloqueado':'Ativo')+'</span>'+
+          '<span class="config-status '+(bloqueado?'inativo':'')+'"><span class="config-status-dot"></span>'+(usuario.pendente?'Aguardando aprovação':bloqueado?'Bloqueado':'Ativo')+'</span>'+
           (!supremo&&!proprio?'<label class="switch" title="Ativar ou bloquear acesso"><input type="checkbox" '+(!bloqueado?'checked ':'')+'onchange="alterarStatusUsuario(\''+escapeAttr(usuario.uid)+'\',this.checked,this)"><span class="switch-slider"></span></label>':'')+
         '</div>'+ 
       '</div>'+ 
+      (!supremo&&!bloqueado?'<button class="btn btn-sm btn-outline" data-aprovacao-picpay="'+escapeAttr(usuario.uid)+'">'+(usuario.picpayAprovado===true?'Revogar acesso ao PicPay':'Autorizar acesso ao PicPay')+'</button>':'')+
       (supremo?'<div class="alert alert-verde" style="margin:0;">O perfil Supremo possui todas as permissões e não pode ser limitado nesta tela.</div>':
         '<div class="config-presets"><span class="text-sm" style="font-weight:600;align-self:center;">Atalhos:</span>'+ 
           '<button class="btn btn-sm btn-ghost" onclick="aplicarPresetUsuario(\''+escapeAttr(usuario.uid)+'\',\'leitura\')">Somente leitura</button>'+ 
@@ -4101,6 +4098,21 @@ function renderUsuariosConfiguracao(){
         '</div><div class="config-permissions">'+switches+'</div><div class="config-saving" id="config-status-'+escapeAttr(usuario.uid)+'"></div>')+
     '</div>';
   }).join('');
+  for(const botao of lista.querySelectorAll('[data-aprovacao-picpay]')){
+    botao.onclick=async()=>{
+      const id=botao.dataset.aprovacaoPicpay;
+      const u=_usuariosConfigCache[id];
+      if(!isSupremo()||u?.ativo!==true||u.perfil!=='usuario')return;
+      const liberar=u.picpayAprovado!==true;
+      const acao=liberar?'Autorizar':'Revogar';
+      if(!confirm(acao+' acesso de '+u.email+' ao saldo, extrato, conciliação e sincronização PicPay?'))return;
+      botao.disabled=true;
+      try{
+        await salvarConfiguracaoUsuario(id,{picpayAprovado:liberar||null},liberar?'Autorizou acesso PicPay':'Revogou acesso PicPay');
+      }catch{alert('Falha ao atualizar a autorização do PicPay.');}
+      finally{botao.disabled=false;}
+    };
+  }
 }
 async function salvarConfiguracaoUsuario(uidUsuario,alteracoes,descricao){
   if(!exigirSupremo('alterar permissões de usuários'))return false;
@@ -4142,9 +4154,9 @@ async function aplicarPresetUsuario(uid,preset){
 }
 async function alterarStatusUsuario(uid,ativo,input){
   const usuario=_usuariosConfigCache[uid]||{};
-  const acao=ativo?'reativar':'bloquear';
-  if(!confirm('Deseja '+acao+' o acesso de '+(usuario.nome||usuario.email||'este usuário')+'?')){if(input)input.checked=!ativo;return;}
-  try{await salvarConfiguracaoUsuario(uid,{ativo},(ativo?'Reativou':'Bloqueou')+' o acesso do usuário.');}
+  const acao=ativo?'aprovar o acesso ao sistema e ao PicPay':'bloquear o acesso ao sistema e ao PicPay';
+  if(!confirm('Deseja '+acao+' para '+(usuario.email||uid)+'?')){if(input)input.checked=!ativo;return;}
+  try{await salvarConfiguracaoUsuario(uid,{ativo,pendente:null,picpayAprovado:ativo||null},ativo?'Aprovou acesso ao sistema e ao PicPay':'Bloqueou acesso ao sistema e ao PicPay');}
   catch(erro){console.error(erro);if(input)input.checked=!ativo;alert('Não foi possível alterar o status do usuário.');}
 }
 
@@ -4464,7 +4476,9 @@ onAuthStateChanged(firebaseAuth,async user=>{
       await init();
     }catch(erro){
       console.error('Falha ao validar o perfil de acesso:',erro);
-      if(String(erro?.message||erro)==='ACESSO_DESATIVADO'){
+      if(erro?.message==='AGUARDA_APROVACAO'){
+        mostrarMensagemAuth('Seu acesso aguarda aprovação do Supremo. Entre novamente após a autorização.','info');
+      }else if(String(erro?.message||erro)==='ACESSO_DESATIVADO'){
         mostrarMensagemAuth('Este acesso foi desativado pelo administrador.');
       }else{
         mostrarMensagemAuth('Não foi possível validar seu nível de acesso. Tente novamente.');

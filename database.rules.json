@@ -1,0 +1,139 @@
+{
+  "rules": {
+    "axe_financeiro": {
+      ".read": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true",
+      ".write": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true && (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'supremo' || !root.child('usuarios_acessos').child(auth.uid).child('permissoes').exists() || root.child('usuarios_acessos').child(auth.uid).child('permissoes').child('mensalidades_operar').val() === true || root.child('usuarios_acessos').child(auth.uid).child('permissoes').child('mensalidades_admin').val() === true || root.child('usuarios_acessos').child(auth.uid).child('permissoes').child('lancamentos_operar').val() === true || root.child('usuarios_acessos').child(auth.uid).child('permissoes').child('lancamentos_admin').val() === true || root.child('usuarios_acessos').child(auth.uid).child('permissoes').child('trabalhadores_gerenciar').val() === true || root.child('usuarios_acessos').child(auth.uid).child('permissoes').child('cantina_operar').val() === true || root.child('usuarios_acessos').child(auth.uid).child('permissoes').child('cantina_admin').val() === true || root.child('usuarios_acessos').child(auth.uid).child('permissoes').child('rifas_operar').val() === true || root.child('usuarios_acessos').child(auth.uid).child('permissoes').child('rifas_admin').val() === true)"
+    },
+    "usuarios_acessos": {
+      ".read": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'supremo' && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true",
+      "$uid": {
+        ".read": "auth != null && auth.token.picpay_sync !== true && (auth.uid === $uid || (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'supremo' && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true))",
+        ".write": "auth != null && auth.token.picpay_sync !== true && ((root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true && root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'supremo') || (auth.uid === $uid && !data.exists() && newData.child('perfil').val() === 'usuario' && newData.child('ativo').val() === false && auth.token.email != null && newData.child('email').val() === auth.token.email && newData.child('pendente').val() === true && !newData.child('nome').exists() && !newData.child('permissoes').exists() && !newData.child('picpayAprovado').exists() && !newData.child('permissoesAtualizadasPor').exists() && !newData.child('permissoesAtualizadasEm').exists()))",
+        "perfil": {
+          ".validate": "newData.isString() && (newData.val() === 'supremo' || newData.val() === 'usuario')"
+        },
+        "ativo": {
+          ".validate": "newData.isBoolean()"
+        },
+        "nome": {
+          ".validate": "newData.isString()"
+        },
+        "email": {
+          ".validate": "newData.isString()"
+        },
+        "criadoEm": {
+          ".validate": "newData.isNumber()"
+        },
+        "permissoesAtualizadasEm": {
+          ".validate": "newData.isNumber()"
+        },
+        "permissoesAtualizadasPor": {
+          ".validate": "newData.isString()"
+        },
+        "permissoes": {
+          "$permissao": {
+            ".validate": "($permissao === 'mensalidades_operar' || $permissao === 'mensalidades_admin' || $permissao === 'lancamentos_operar' || $permissao === 'lancamentos_admin' || $permissao === 'trabalhadores_gerenciar' || $permissao === 'cantina_operar' || $permissao === 'cantina_admin' || $permissao === 'rifas_operar' || $permissao === 'rifas_admin' || $permissao === 'relatorios_visualizar' || $permissao === 'auditoria_visualizar' || $permissao === 'app_banco_visualizar' || $permissao === 'app_banco_gerenciar') && newData.isBoolean()"
+          }
+        },
+        ".validate": "newData.hasChildren(['perfil','ativo']) && (newData.child('ativo').val() === true || !newData.child('picpayAprovado').exists()) && (newData.child('pendente').val() !== true || newData.child('ativo').val() === false)",
+        "pendente": {
+          ".validate": "newData.isBoolean()"
+        },
+        "picpayAprovado": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$outro": {
+          ".validate": false
+        }
+      }
+    },
+    "auditoria_financeiro": {
+      ".read": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true && (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'supremo' || root.child('usuarios_acessos').child(auth.uid).child('permissoes').child('auditoria_visualizar').val() === true)",
+      "$eventoId": {
+        ".write": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true && !data.exists() && newData.child('usuarioUid').val() === auth.uid",
+        ".validate": "newData.hasChildren(['id', 'entidade', 'registroId', 'acao', 'ocorridoEm', 'usuarioUid', 'usuarioEmail'])"
+      }
+    },
+    "app_banco": {
+      ".read": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() == true && (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() == 'supremo' || root.child('usuarios_acessos').child(auth.uid).child('permissoes').child('app_banco_visualizar').val() == true || root.child('usuarios_acessos').child(auth.uid).child('permissoes').child('app_banco_gerenciar').val() == true)",
+      ".write": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() == true && (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() == 'supremo' || root.child('usuarios_acessos').child(auth.uid).child('permissoes').child('app_banco_gerenciar').val() == true)"
+    },
+    ".read": false,
+    ".write": false,
+    "picpay": {
+      "autorizacoes": {
+        "conciliar": {
+          ".read": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true && (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'supremo' || (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'usuario' && root.child('usuarios_acessos').child(auth.uid).child('picpayAprovado').val() === true)) && root.child('picpay/controle/ativo').val() === true"
+        },
+        "sincronizar": {
+          ".read": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true && (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'supremo' || (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'usuario' && root.child('usuarios_acessos').child(auth.uid).child('picpayAprovado').val() === true)) && root.child('picpay/controle/ativo').val() === true"
+        },
+        "desfazer": {
+          ".read": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true && root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'supremo' && root.child('picpay/controle/ativo').val() === true"
+        }
+      },
+      "contas": {
+        "$conta": {
+          "saldo": {
+            ".read": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true && (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'supremo' || (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'usuario' && root.child('usuarios_acessos').child(auth.uid).child('picpayAprovado').val() === true)) && root.child('picpay/controle/ativo').val() === true && root.child('picpay/controle/conta').val() === $conta",
+            ".write": "auth != null && auth.token.picpay_sync === true && auth.uid === root.child('picpay/controle/sincronizador').val() && !root.child('usuarios_acessos').child(auth.uid).exists() && root.child('picpay/controle/ativo').val() === true && root.child('picpay/controle/conta').val() === $conta && newData.exists()",
+            ".validate": "newData.hasChildren(['centavos','instante'])",
+            "centavos": {
+              ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() <= 9007199254740991 && newData.val() >= -9007199254740991"
+            },
+            "instante": {
+              ".validate": "newData.isNumber() && newData.val() > 0"
+            },
+            "$outro": {
+              ".validate": false
+            }
+          },
+          "transacoes": {
+            ".indexOn": [
+              "instante"
+            ],
+            ".read": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true && (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'supremo' || (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'usuario' && root.child('usuarios_acessos').child(auth.uid).child('picpayAprovado').val() === true)) && root.child('picpay/controle/ativo').val() === true && root.child('picpay/controle/conta').val() === $conta && query.orderByChild === 'instante' && query.limitToLast != null && query.limitToLast <= 100",
+            "$id": {
+              ".read": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true && (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'supremo' || (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'usuario' && root.child('usuarios_acessos').child(auth.uid).child('picpayAprovado').val() === true)) && root.child('picpay/controle/ativo').val() === true && root.child('picpay/controle/conta').val() === $conta",
+              ".write": "auth != null && auth.token.picpay_sync === true && auth.uid === root.child('picpay/controle/sincronizador').val() && !root.child('usuarios_acessos').child(auth.uid).exists() && root.child('picpay/controle/ativo').val() === true && root.child('picpay/controle/conta').val() === $conta && newData.exists()",
+              ".validate": "newData.hasChildren(['centavos','instante','sentido'])",
+              "centavos": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() > 0 && newData.val() <= 9007199254740991"
+              },
+              "instante": {
+                ".validate": "newData.isNumber() && newData.val() > 0"
+              },
+              "sentido": {
+                ".validate": "newData.val() === 'entrada' || newData.val() === 'saida'"
+              },
+              "$outro": {
+                ".validate": false
+              }
+            }
+          },
+          "conciliacoes": {
+            "$id": {
+              ".read": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true && (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'supremo' || (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'usuario' && root.child('usuarios_acessos').child(auth.uid).child('picpayAprovado').val() === true)) && root.child('picpay/controle/ativo').val() === true && root.child('picpay/controle/conta').val() === $conta"
+            }
+          },
+          "sincronizacoes": {
+            "$id": {
+              ".read": "auth != null && auth.token.picpay_sync !== true && root.child('usuarios_acessos').child(auth.uid).child('ativo').val() === true && (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'supremo' || (root.child('usuarios_acessos').child(auth.uid).child('perfil').val() === 'usuario' && root.child('usuarios_acessos').child(auth.uid).child('picpayAprovado').val() === true)) && root.child('picpay/controle/ativo').val() === true && root.child('picpay/controle/conta').val() === $conta",
+              ".write": "auth != null && auth.token.picpay_sync === true && auth.uid === root.child('picpay/controle/sincronizador').val() && !root.child('usuarios_acessos').child(auth.uid).exists() && root.child('picpay/controle/ativo').val() === true && root.child('picpay/controle/conta').val() === $conta && !data.exists() && newData.exists()",
+              ".validate": "newData.hasChildren(['instante','estado'])",
+              "instante": {
+                ".validate": "newData.isNumber() && newData.val() > 0"
+              },
+              "estado": {
+                ".validate": "newData.val() === 'ok' || newData.val() === 'erro'"
+              },
+              "$outro": {
+                ".validate": false
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
