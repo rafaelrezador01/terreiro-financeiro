@@ -1,0 +1,19 @@
+{
+  "name": "tuluca-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "bundle": "node build.js",
+    "test:local": "node test/emulator.js"
+  },
+  "dependencies": {
+    "@firebase/app": "0.16.8",
+    "@firebase/auth": "1.13.13",
+    "@firebase/database": "1.1.8"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "miniflare": "4.20260730.0"
+  }
+}

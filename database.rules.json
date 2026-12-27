@@ -131,6 +131,40 @@
                 ".validate": false
               }
             }
+          },
+          "ultimaSonda": {
+            ".write": "auth != null && auth.token.picpay_sync === true && auth.uid === root.child('picpay/controle/sincronizador').val() && !root.child('usuarios_acessos').child(auth.uid).exists() && root.child('picpay/controle/ativo').val() === true && root.child('picpay/controle/conta').val() === $conta && newData.exists() && (!data.exists() || data.child('instante').val() <= now - 60000)",
+            ".validate": "newData.hasChildren(['id','instante']) && newData.child('instante').val() === now && newData.child('autorUid').isString() && root.child('usuarios_acessos').child(newData.child('autorUid').val()).child('ativo').val() === true && (root.child('usuarios_acessos').child(newData.child('autorUid').val()).child('perfil').val() === 'supremo' || (root.child('usuarios_acessos').child(newData.child('autorUid').val()).child('perfil').val() === 'usuario' && root.child('usuarios_acessos').child(newData.child('autorUid').val()).child('picpayAprovado').val() === true))",
+            "id": {
+              ".validate": "newData.isString() && newData.val().matches(/^[0-9a-f-]{36}$/)"
+            },
+            "instante": {
+              ".validate": "newData.isNumber()"
+            },
+            "$outro": {
+              ".validate": false
+            },
+            "autorUid": {
+              ".validate": "newData.isString() && newData.val().length <= 128"
+            }
+          },
+          "sondas": {
+            "$id": {
+              ".write": "auth != null && auth.token.picpay_sync === true && auth.uid === root.child('picpay/controle/sincronizador').val() && !root.child('usuarios_acessos').child(auth.uid).exists() && root.child('picpay/controle/ativo').val() === true && root.child('picpay/controle/conta').val() === $conta && newData.exists() && !data.exists() && root.child('picpay/contas').child($conta).child('ultimaSonda/id').val() === $id",
+              ".validate": "newData.hasChildren(['estado','instante']) && newData.child('instante').val() === now && newData.child('autorUid').val() === root.child('picpay/contas').child($conta).child('ultimaSonda/autorUid').val()",
+              "estado": {
+                ".validate": "newData.val() === 'ok' || newData.val() === 'erro'"
+              },
+              "instante": {
+                ".validate": "newData.isNumber()"
+              },
+              "$outro": {
+                ".validate": false
+              },
+              "autorUid": {
+                ".validate": "newData.isString() && newData.val().length <= 128"
+              }
+            }
           }
         }
       }

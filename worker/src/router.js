@@ -1,0 +1,64 @@
+import {deadline,Failure,fail} from './errors.js';
+import {limitedJSON} from './http.js';
+import {checkConnection} from './mcp.js';
+
+const origin='https://rafaelrezador01.github.io';
+const paths=['/v1/permissoes','/v1/verificar-conexao'];
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function reply(status,data){
+  const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
+    'Access-Control-Allow-Origin':origin,'Vary':'Origin',
+    'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type'};
+  if(status===429)headers['Retry-After']='60';
+  return status===204?new Response(null,{status,headers}):Response.json(data,{status,headers});
+}
+async function limit(binding,key){
+  if(!binding)fail(503,'LIMITADOR_AUSENTE');
+  if(!(await binding.limit({key})).success)fail(429,'LIMITE');
+}
+export function createWorker({session,send,wait=sleep}){
+  return {async fetch(req,env){
+    try{
+      const url=new URL(req.url);
+      if(!paths.includes(url.pathname)||url.search)fail(404,'ROTA_INVALIDA');
+      if(req.headers.get('Origin')!==origin)fail(403,'ORIGEM_INVALIDA');
+      if(req.method==='OPTIONS')return reply(204);
+      if(req.method!=='POST')fail(405,'METODO_INVALIDO');
+      if(env.PICPAY_ATIVO!=='true')fail(503,'DESLIGADO');
+      await limit(env.POR_IP,req.headers.get('CF-Connecting-IP')||'sem-ip');
+      const token=/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*)$/.exec(req.headers.get('Authorization')||'')?.[1];
+      if(!token||token.length>8192)fail(401,'SESSAO_INVALIDA');
+      if(!env.FIREBASE_WEB_API_KEY)fail(503,'CONFIGURACAO');
+      if(Number(req.headers.get('Content-Length'))>256)fail(413,'TAMANHO');
+      const body=await deadline(limitedJSON(req,256,400,'CORPO_INVALIDO'),2000);
+      if(!body||Array.isArray(body)||typeof body!=='object'||Object.keys(body).length)fail(400,'CORPO_INVALIDO');
+      return await session(env,token,async user=>{
+        await limit(env.POR_USUARIO,user.uid);
+        if(!await user.permissions('sincronizar'))fail(403,'ACESSO_NEGADO');
+        if(url.pathname===paths[0]){
+          const [conciliar,desfazer]=await Promise.all(['conciliar','desfazer'].map(user.permissions));
+          return reply(200,{sincronizar:true,conciliar,desfazer});
+        }
+        if(env.SONDA_ATIVA!=='true')fail(503,'SONDA_DESLIGADA');
+        if(!env.SYNC_UID||!env.SYNC_EMAIL||!env.SYNC_PASSWORD||
+          !/^[A-Za-z0-9_-]{1,64}$/.test(env.CONTA_INTERNA||'')||
+          !uuid.test(env.MCP_ITEM_ID)||!env.MCP_TOKEN?.trim())fail(503,'CONFIGURACAO');
+        return session(env,null,async service=>{
+          const id=crypto.randomUUID();
+          await service.reserve(id,user.uid);
+          let ok=false;
+          try{
+            await checkConnection(env,send,wait);
+            ok=true;
+          }finally{
+            await service.finish(id,ok,user.uid);
+          }
+          return reply(200,{respostaRecebida:true});
+        });
+      });
+    }catch(err){
+      return err instanceof Failure?reply(err.status,{erro:err.code}):reply(503,{erro:'DEPENDENCIA_INDISPONIVEL'});
+    }
+  }};
+}
