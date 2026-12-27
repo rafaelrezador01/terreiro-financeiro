@@ -1,6 +1,6 @@
 # Reversão da integração PicPay
 
-## Referência de produção
+## A origem — referência de produção
 
 O deployment GitHub Pages 8457713625 terminou com sucesso em main no commit
 `bbd8dadf48825ab3c104c58ef07976d7f74353b6`. O HTML servido teve o mesmo
