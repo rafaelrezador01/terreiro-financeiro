@@ -16,8 +16,10 @@ Desenvolver em `desenvolvimento-picpay`. Não publicar sem autorização express
    e validar a recusa de leituras e de sincronização. Manter o controle
    de aprovação do Supremo. Não restaurar as regras antigas de autoativação.
    A configuração `configPicPay.ativa` em index.html começa em false. Somente
-   o booleano true habilita o controle. Não há cliente PicPay, sincronização
-   nem tarefa de servidor nesta versão. Manter OFX/CSV independente.
+   o booleano true habilita o controle. Há cliente, Worker e agendador em
+   desenvolvimento. Confirmar PICPAY_ATIVO, SONDA_ATIVA, EXTRATO_ATIVO,
+   CONCILIACAO_ATIVA, GIRA_ATIVA e AGENDA_ATIVA em "false" no Worker.
+   Conferir se não há disparos ou filas ativos. Manter OFX/CSV independente.
 2. Toda futura chamada externa deve passar por `picPay.executar(signal => ...)`,
    encaminhar o sinal ao cliente e verificar o estado antes de gravar.
    `picPay.desativar()` no módulo cancela operações cooperativas nesta sessão.
@@ -28,6 +30,27 @@ Desenvolver em `desenvolvimento-picpay`. Não publicar sem autorização express
 3. Não migrar, renomear ou limpar caminhos originais. Manter metadados da
    integração separados e deduplicar por identificador externo estável.
    Nunca inserir tokens no HTML ou em arquivos versionados.
+
+## Compatibilidade após a Etapa 7.1
+
+- Preferir o desligamento acima. Manter a leitura financeira local em
+  `integridade.mjs`, mesmo sem acesso ao banco externo. As listas originais
+  não incorporam as parcelas conciliadas. O reflexo está em
+  `axe_financeiro/baixasIntegradas`. Removê-lo ocultaria pagamentos legítimos.
+- A tela antiga grava listas inteiras, ignora índices esparsos e não envia
+  `_edicao`. As regras novas recusam esse formato. Não liberar a gravação
+  antiga e não colocar o HTML da tag para operar nessas condições.
+- Para recuperar a interface anterior, manter o adaptador de leitura e a
+  gravação por registro com versão, auditoria e proteção de vínculos, além da
+  aprovação pelo Supremo. Testar em cópia isolada a abertura, gravação e
+  releitura de A e B por dois clientes. Conferir a mesma soma em centavos
+  por competência, dívida e forma, incluindo parciais, estornos, vínculos
+  manuais e lançamentos posteriores ao backup. Comparar o caixa e o OFX.
+- Havendo divergência, manter a integração desligada e bloquear a troca.
+  Preservar fichas, histórico, saldos por destino, revisões, regras, cadastros
+  e baixas em conjunto. Não zerar a versão nem trocar a conta ativa.
+  Antes de uma eventual migração de dados, exigir plano separado, ensaio,
+  autorização e validação de integridade.
 
 ## Antes de cada publicação
 
@@ -77,6 +100,7 @@ git diff -- index.html
    literal de index.html serve para comparação isolada, não para publicar
    automaticamente. Se houver correções independentes posteriores, reverter apenas os commits da
    integração em ordem inversa com git revert e preservar as correções.
+   Nunca retirar o adaptador da Etapa 7.1 de um banco que já usa esse formato.
    Revisar arquivos adicionais, dependências e serviços. Não usar force push.
    Testar login, consultas, relatórios e OFX/CSV em homologação com dados
    sintéticos. Nunca abrir o HTML antigo para testes apontando para produção.

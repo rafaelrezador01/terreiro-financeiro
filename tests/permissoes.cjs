@@ -180,19 +180,23 @@ async function main(){
     // Gravação de teste com saldo concorrente. Uma falha no último
     // destino tem de rejeitar também a ficha e o evento válidos.
     await request(admin,account+'extrato/movimentos/t_1',{...entry,estado:'POSTED'});
-    const depois={valor:6500,sentido:'entrada',instante:time,versao:1,total:6500,situacao:'Conciliado',
+    const depois={referencia:'ref1',valor:6500,sentido:'entrada',instante:time,versao:1,total:6500,situacao:'Conciliado',
       itens:[{tipo:'receita',detalhe:'Teste',centavos:6500}]};
     const change={'fichas/t_1':{...depois,evento:'ev'},'historico/t_1/ev':{id:'t_1',versao:1,antes:{total:0},depois,
       acao:'confirmar',autor:reader.localId,quando:{'.sv':'timestamp'},motivo:'Teste'}};
-    await deny(conc,livro,{...change,'destinos/mensalidades_m1':{id:'t_1',evento:'ev',versao:2,usado:6500}},'PATCH');
+    const reflexo={versao:1,evento:'ev',dia:'2026-05-01',forma:'Pix',itens:[{tipo:'receita',categoria:'Outros',centavos:6500}]};
+    const lote=c=>({...Object.fromEntries(Object.entries(c).map(([k,v])=>[livro+k,v])),
+      [livro+'revisao']:'ev','axe_financeiro/baixasIntegradas/ref1':reflexo});
+    await deny(conc,livro,change,'PATCH');
+    await deny(conc,'',lote({...change,'destinos/mensalidades_m1':{id:'t_1',evento:'ev',versao:2,usado:6500}}),'PATCH');
     assert.equal(await request(admin,livro),null);
-    await deny(conc,livro,{'fichas/t_1':change['fichas/t_1']},'PATCH');
-    await deny(conc,livro,{...change,'historico/t_1/ev':{...change['historico/t_1/ev'],acao:'desfazer'}},'PATCH');
+    await deny(conc,'',lote({'fichas/t_1':change['fichas/t_1']}),'PATCH');
+    await deny(conc,'',lote({...change,'historico/t_1/ev':{...change['historico/t_1/ev'],acao:'desfazer'}}),'PATCH');
     await request(admin,livro+'regras',{ativa:true});
     await request(admin,livro+'pagadores/t_1/v_1',{versao:1,trabalhadorId:'a'});
-    await deny(conc,livro,{...change,'historico/t_1/ev':{...change['historico/t_1/ev'],vinculo:0}},'PATCH');
+    await deny(conc,'',lote({...change,'historico/t_1/ev':{...change['historico/t_1/ev'],vinculo:0}}),'PATCH');
     assert.equal(await request(admin,livro+'fichas/t_1'),null);
-    await request(conc,livro,change,'PATCH');
+    await request(conc,'',lote(change),'PATCH');
     await deny(conc,livro,change,'PATCH');
     await deny(conc,livro+'historico/t_1/ev',null);
     await deny(conc,livro+'historico/t_1/ev/motivo','Alterado');
@@ -209,7 +213,7 @@ async function main(){
     await banking(boss,true,true);
     await banking(reader,true);
     await banking(legacy,false);
-    assert.deepEqual(await request(legacy,'axe_financeiro'),before.axe_financeiro);
+    assert.deepEqual(await request(legacy,'axe_financeiro'),{...before.axe_financeiro,baixasIntegradas:{ref1:reflexo}});
     assert.deepEqual(await request(reader,'app_banco'),before.app_banco);
     await deny(reader,'app_banco/transacoes/outro',entry);
     await deny(legacy,'app_banco');
@@ -246,8 +250,16 @@ async function main(){
     assert.equal(Object.keys(await request(boss,'auditoria_financeiro')).length,4);
     console.log('OK · Supremo aprova e bloqueia, acesso igual para aprovados, reversão só do Supremo');
     const later={id:'posterior',valor:35};
-    const path='axe_financeiro/lancamentos/posterior';
-    await request(legacy,path,later);
+    const path='axe_financeiro/lancamentos/0';
+    const {planoEdicao,projetar}=await import('../integridade.mjs');
+    const editado=projetar(before.axe_financeiro);
+    editado.lancamentos.push(later);
+    const patch=planoEdicao(before.axe_financeiro,editado,legacy.localId,'ensaio');
+    await deny(legacy,path,later);
+    await deny(legacy,'axe_financeiro',before.axe_financeiro);
+    await deny(legacy,'axe_financeiro/baixasIntegradas/falso',{versao:1});
+    await deny(legacy,'',{...patch,'auditoria_financeiro/ensaio':null},'PATCH');
+    await request(legacy,'',patch,'PATCH');
     await deny(reader,'',{[path]:null,[account+'saldo']:balance},'PATCH');
     await request(admin,ctrl,false);
     await banking(boss,false);
@@ -255,7 +267,7 @@ async function main(){
     await deny(reader,checks+'sincronizar');
     await deny(service,account+'saldo',balance);
     assert.deepEqual(await request(legacy,'axe_financeiro/lancamentos'),{
-      original:before.axe_financeiro.lancamentos.original,posterior:later
+      original:before.axe_financeiro.lancamentos.original,0:later
     });
     assert.deepEqual(await request(reader,'app_banco'),before.app_banco);
     console.log('OK · atualização recusada por inteiro, desligamento preserva lançamento posterior e OFX');

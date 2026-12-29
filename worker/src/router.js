@@ -62,7 +62,7 @@ export function createWorker({session,send,wait=sleep}){
             if(gira){
               if(!__LOCAL_TEST__||env.GIRA_ATIVA!=='true')fail(503,'GIRA_DESLIGADA');
               const salvarGira=g=>escrever(service=>service.salvarGira(g));
-              return reply(200,await operarGira({atual:user.atual,extrato:()=>user.extrato(false),salvarGira},body,user.uid));
+              return reply(200,await operarGira({atual:user.atual,extrato:()=>user.extrato(true),salvarGira},body,user.uid));
             }
             const gravar=(evento,destinos)=>escrever(service=>service.gravar(evento,destinos));
             const associar=evento=>escrever(service=>service.associar(evento));

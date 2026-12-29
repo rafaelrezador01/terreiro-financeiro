@@ -34,7 +34,7 @@ export function criarPainel(area,{node,money,when,acao,demo}){
     const n=t.naoIdentificados;
     for(const [k,v] of [
       ['Receitas recebidas',t.receitas],['Despesas',t.despesas],['Transferências líquidas',t.transferencias],
-      ['Cartão a receber',t.recebiveis],['Caixa esperado',t.caixa.esperado],['Caixa contado',t.caixa.contado],
+      ['Estornos líquidos',t.estornos||0],['Cartão a receber',t.recebiveis],['Caixa esperado',t.caixa.esperado],['Caixa contado',t.caixa.contado],
       ['Diferença física',t.caixa.diferenca],['Saldo informado pelo banco',t.bancoFinal],
       ['Entradas sem decisão',n.entrada],['Saídas sem decisão',n.saida]
     ])b.append(linha(k,saldo(v)));
@@ -125,8 +125,13 @@ export function criarPainel(area,{node,money,when,acao,demo}){
         const banco=janelaGira(g,dados).filter(m=>m.estado==='POSTED');
         const campos=[];
         for(const m of banco.slice(0,100)){
-          const el=opcoes(m.id,['Sem decisão','Fora da gira',...categoriasGira]);
+          const op=m.situacao==='Conciliado'?['Usar conciliação']:
+            ['Parcial','Em análise','Ignorado'].includes(m.situacao)?[]:categoriasGira;
+          const el=opcoes(m.id,['Sem decisão','Fora da gira',...op]);
           el.value=rascunho.selecoes.get(m.id)||'Sem decisão';
+          if(el.selectedIndex<0)el.selectedIndex=0;
+          if(m.distribuicao)form.append(node('p','pp-note',m.distribuicao.map(i=>i.categoria+' '+money(i.centavos)).join(' · ')));
+          if(!op.length)form.append(node('p','pp-warn','Confira este movimento no extrato antes de incluí-lo na gira.'));
           el.onchange=()=>rascunho.selecoes.set(m.id,el.value);
           campos.push({m,el});
           form.append(campo(when(m.instante)+' · '+(m.sentido==='entrada'?'+ ':'− ')+money(m.centavos)+' · '+(m.descricao||m.id),el));
@@ -159,7 +164,7 @@ export function criarPainel(area,{node,money,when,acao,demo}){
           button('Revisar fechamento',()=>{
             limpar();
             if(valor.value)return invalidar('Adicione ou limpe o valor ainda em edição.');
-            const p={acao:'fechar',lote,caixa:centavos(contado.value),linhas:rascunho.linhas.slice(),banco:[]};
+            const p={acao:'fechar',lote,revisao:dados.revisao||'',caixa:centavos(contado.value),linhas:rascunho.linhas.slice(),banco:[]};
             for(const {m,el} of campos)if(el.selectedIndex>0)
               p.banco.push({id:m.id,sentido:m.sentido,centavos:m.centavos,categoria:el.value});
             try{

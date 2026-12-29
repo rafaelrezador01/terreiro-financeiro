@@ -23,16 +23,35 @@ export function valorOriginal(reg){
   return natural(n)?n:0;
 }
 export function elegivel(tipo,reg,sentido){
-  if(!chave(reg?.id)||!valorOriginal(reg))return false;
+  if(reg?._virtual||String(reg?.id).startsWith("pp_")||!chave(reg?.id)||!valorOriginal(reg))return false;
   if(tipo==='lancamentos')return reg.status==='confirmado'&&reg.tipo===(sentido==='entrada'?'receita':'despesa');
   return sentido==='entrada'&&reg.status==='pendente'&&!reg.lancamentoId&&!reg.lancamentoPagamentoId;
+}
+const categoriasIntegradas=['Mensalidade','Cantina','Rifa','Doacao','Curso','Material','Manutencao','Agua/Luz','Aluguel','Outros','Evento','Transferencia'];
+function categoriaIntegrada(tipo,r){
+  if(tipo==='mensalidades')return 'Mensalidade';
+  if(tipo==='devedores')return r.origem==='Cantina'?'Cantina':'Outros';
+  if(tipo==='doacao')return 'Doacao';
+  if(tipo==='transferencia')return 'Transferencia';
+  if(tipo==='estorno')return 'Estorno';
+  return categoriasIntegradas.includes(r?.categoria)?r.categoria:'Outros';
+}
+export function visaoFinanceira(f){
+  if(!f.itens)return {versao:f.versao};
+  const itens=f.itens.map(({tipo,alvo,centavos,limite},idx)=>({
+    tipo,centavos,categoria:f.categorias[idx],...(alvo?{alvo,limite}:{})
+  })).filter(i=>!['transferencia','estorno'].includes(i.tipo));
+  if(!itens.length)return {versao:f.versao};
+  return {versao:f.versao,dia:new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(f.instante),
+    forma:f.forma,itens};
 }
 export function resumo(m,f){
   if(!f)return {situacao:'Pendente',restante:m.centavos,versao:0};
   const mudou=f.instante!==m.instante||f.sentido!==m.sentido||f.valor!==m.centavos||m.estado!=='POSTED';
   const revisar=mudou&&f.situacao!=='Revertido';
   return {versao:f.versao,situacao:revisar?'Em análise':f.situacao,
-    restante:revisar?null:m.centavos-f.total};
+    restante:revisar?null:m.centavos-f.total,
+    ...(f.situacao==='Conciliado'&&!revisar&&f.categorias?{distribuicao:f.itens.map((i,n)=>({centavos:i.centavos,categoria:f.categorias[n]}))}:{})};
 }
 
 async function lerDestino(io,tipo,id,sentido){
@@ -40,7 +59,7 @@ async function lerDestino(io,tipo,id,sentido){
   conferir(fonte&&elegivel(tipo,fonte.reg,sentido)&&fonte.reg.id===id);
   const limite=valorOriginal(fonte.reg);
   if(saldo?.usado)conferir(saldo.limite===limite&&saldo.sentido===sentido);
-  return {saldo,limite,indice:fonte.indice,valorFonte:fonte.reg.valor};
+  return {saldo,limite,indice:fonte.indice,valorFonte:fonte.reg.valor,categoria:categoriaIntegrada(tipo,fonte.reg)};
 }
 
 // O adaptador lê somente o movimento selecionado, uma página do histórico
@@ -118,12 +137,13 @@ export async function executar(io,p,autor,podeDesfazer){
     }else validar(simples(detalhe)&&alvo===undefined&&limite===undefined);
     if(!desfazer)itens.push(i);
   }
-  const destinos={};
+  const destinos={},rotulos=new Map();
   await Promise.all([...alteracoes].map(async ([key,{tipo,alvo,limite,valor}])=>{
     // A reversão não exige que o cadastro antigo ainda exista. Subtrai
     // apenas a parte deste Pix, inclusive após outros pagamentos do item.
     const fonte=desfazer?{saldo:await io.destino(key)}:await lerDestino(io,tipo,alvo,m.sentido);
     const {saldo}=fonte;
+    if(!desfazer)rotulos.set(key,fonte.categoria);
     conferir((desfazer?saldo?.limite:fonte.limite)===limite);
     const usado=saldo?.usado||0;
     if(!desfazer&&valor>limite-usado)fail(409,'EXCEDE_ITEM');
@@ -134,7 +154,9 @@ export async function executar(io,p,autor,podeDesfazer){
   }));
   const situacao=desfazer?'Revertido':acao==='ignorar'?'Ignorado':total===m.centavos?'Conciliado':'Parcial';
   const depois={versao:versao+1,valor:m.centavos,instante:m.instante,sentido:m.sentido,
-    situacao,total,...(itens.length?{itens}:{})};
+    referencia:f?.referencia||crypto.randomUUID(),forma:String(m.forma).toLowerCase()==='pix'?'Pix':'Transferencia',
+    situacao,total,...(itens.length?{itens,categorias:itens.map((i,n)=>f?.categorias?.[n]||
+      rotulos.get(i.tipo+'_'+i.alvo)||categoriaIntegrada(i.tipo,{}))}:{})};
   const antes=f||{versao:0,situacao:'Pendente',total:0};
   const evento={id,autor,acao,motivo:motivo.trim(),antes,depois,versao:depois.versao};
   if(acao==='confirmar'&&p.vinculo!==undefined){

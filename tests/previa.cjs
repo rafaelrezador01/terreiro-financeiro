@@ -4,7 +4,7 @@ const read=file=>fs.readFileSync(require.resolve('../'+file),'utf8');
 const output=process.argv[2];
 if(!output)throw Error('Informe o destino HTML fora do repositório.');
 const style=read('picpay.css');
-const moduleText=['worker/src/errors.js','conciliacao.mjs','sugestoes.mjs','agenda.mjs','gira.mjs','painel-gira.mjs','tests/livro-ficticio.mjs','picpay.js']
+const moduleText=['worker/src/errors.js','conciliacao.mjs','integridade.mjs','sugestoes.mjs','agenda.mjs','gira.mjs','painel-gira.mjs','tests/livro-ficticio.mjs','picpay.js']
   .map(file=>read(file).replace(/^import .*$/gm,'').replace(/^export /gm,'')).join('\n');
 function sample(){
   const now=Date.now(),ago=mins=>now-mins*60000;
@@ -56,8 +56,19 @@ function sample(){
   data.posicao.lote='inicio';
   const config={ativa:true,normal:60,gira:10,hora:5,limite:48};
   const estado={dia:day.format(now),usadas:1,ultima:now,conferencia:day.format(now)};
+  const financeiro=document.querySelector('#financeiro');
+  function visualizar(){
+    const baixasIntegradas=Object.fromEntries(Object.values(io.fichas).map(f=>[f.referencia,visaoFinanceira(f)]));
+    const vista=projetar({...db,baixasIntegradas});
+    const moeda=n=>n.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+    const pendente=itens=>moeda(itens.reduce((s,r)=>s+emAberto(r),0));
+    financeiro.textContent='Em aberto · Mensalidades '+pendente(vista.mensalidades)+' · Dívidas '+pendente(vista.devedores)+
+      ' · Novos lançamentos por conciliação '+vista.lancamentos.filter(l=>l._virtual).length;
+    return {...data,revisao:String(Object.values(io.fichas).reduce((s,f)=>s+f.versao,0)),
+      movimentos:movimentos.map(m=>({...m,...resumo(m,io.ficha(m.id))}))};
+  }
   const sala={
-    atual:()=>gira,extrato:()=>data,
+    atual:()=>gira,extrato:visualizar,
     salvarGira:g=>{
       if(g.versao!==(gira?.versao||0)+1)throw Error('REVISAR');
       gira=g;
@@ -84,7 +95,7 @@ function sample(){
       data.historico.length=Math.min(data.historico.length,10);
     }
     const agenda={...planejar(config,estado,gira?.fase,Date.now()),limite:config.limite};
-    return {...data,gira,agenda,fechamentos:fechamentos.slice(0,3),movimentos:movimentos.map(m=>({...m,...resumo(m,io.ficha(m.id))}))};
+    return {...visualizar(),gira,agenda,fechamentos:fechamentos.slice(0,3)};
   }
   montar(document.querySelector('main'),local,new AbortController().signal,true,()=>io.db);
 }
@@ -94,5 +105,5 @@ fs.writeFileSync(output,`<!doctype html><html lang="pt-BR"><head>
 <title>TULUCA · Modo Gira</title>
 <style>body{margin:0;background:#f4f1eb;font-family:Inter,system-ui,sans-serif}header{background:#204e3b;color:white;padding:16px 5%;display:flex;justify-content:space-between;gap:12px;align-items:center}header b{letter-spacing:2px}header span{font-size:13px;text-align:right}main{padding:clamp(12px,4vw,44px)}${style}</style></head>
 <body><header><b>TULUCA</b><span>Prévia offline · Dados fictícios</span></header>
-<aside style="max-width:1180px;margin:22px auto 0;padding:0 18px;color:#215c46;font-size:15px">Experimente <b>Abrir uma gira</b> com R$ 100 de caixa. Ao encerrar o período, confira os dois Pix de exemplo. Recarregue a página para recomeçar.</aside><main></main>
+<aside style="max-width:1180px;margin:22px auto 0;padding:0 18px;color:#215c46;font-size:15px">Experimente <b>Abrir uma gira</b> com R$ 100 de caixa. Ao encerrar o período, confira os dois Pix de exemplo. Recarregue a página para recomeçar.<p id="financeiro" aria-live="polite"></p></aside><main></main>
 <script>${moduleText}\n(${sample.toString()})();</script></body></html>`);

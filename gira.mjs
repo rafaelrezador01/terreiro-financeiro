@@ -13,14 +13,14 @@ export function totalizarGira(g,dados,p){
     Array.isArray(p.banco)&&p.banco.length<=100);
   const caixa={esperado:g.caixa,contado:p.caixa};
   const categorias={},formas={},naoIdentificados={quantidade:0,entrada:0,saida:0};
-  const t={receitas:0,despesas:0,recebiveis:0,transferencias:0,caixa,categorias,formas,naoIdentificados};
+  const t={receitas:0,despesas:0,recebiveis:0,transferencias:0,estornos:0,caixa,categorias,formas,naoIdentificados};
   function somar(grupo,campo,n){
     const total=(grupo[campo]||0)+n;
     conferirGira(Number.isSafeInteger(total));
     grupo[campo]=total;
   }
   function incluir(categoria,forma,sentido,n){
-    conferirGira(categoriasGira.includes(categoria)&&['entrada','saida'].includes(sentido)&&dinheiro(n)&&n>0);
+    conferirGira((categoriasGira.includes(categoria)||categoria==='Estorno'&&['Pix','Banco'].includes(forma))&&['entrada','saida'].includes(sentido)&&dinheiro(n)&&n>0);
     const sinal=sentido==='entrada'?1:-1;
     const coluna=forma==='Cartão a receber'?'recebiveis':sentido;
     for(const [grupo,chave] of [[categorias,categoria],[formas,forma]]){
@@ -29,6 +29,7 @@ export function totalizarGira(g,dados,p){
     }
     if(forma==='Dinheiro')somar(caixa,'esperado',sinal*n);
     if(forma==='Cartão a receber')somar(t,'recebiveis',n);
+    else if(categoria==='Estorno')somar(t,'estornos',sinal*n);
     else if(categoria==='Transferência')somar(t,'transferencias',sinal*n);
     else somar(t,sinal===1?'receitas':'despesas',n);
   }
@@ -57,7 +58,20 @@ export function totalizarGira(g,dados,p){
     if(escolha.sentido!==m.sentido||escolha.centavos!==m.centavos)fail(409,'REVISAR');
     selecionados.delete(m.id);
     const forma=String(m.forma).toLowerCase()==='pix'?'Pix':'Banco';
-    if(escolha.categoria!=='Fora da gira')incluir(escolha.categoria,forma,m.sentido,m.centavos);
+    if(escolha.categoria!=='Fora da gira'){
+      if(m.situacao==='Conciliado'){
+        if(escolha.categoria!=='Usar conciliação'||!m.distribuicao||
+          m.distribuicao.reduce((s,i)=>s+i.centavos,0)!==m.centavos)fail(409,'REVISAR');
+        for(const i of m.distribuicao){
+          const c=({Transferencia:'Transferência',Doacao:'Doação',Manutencao:'Manutenção'})[i.categoria]||i.categoria;
+          incluir(categoriasGira.includes(c)||c==='Estorno'?c:'Outros',forma,m.sentido,i.centavos);
+        }
+      }else{
+        if(m.situacao&&!['Pendente','Revertido'].includes(m.situacao))fail(409,'REVISAR');
+        if(!categoriasGira.includes(escolha.categoria))fail(409,'REVISAR');
+        incluir(escolha.categoria,forma,m.sentido,m.centavos);
+      }
+    }
     linhasBanco.push({...escolha,forma});
   }
   if(selecionados.size)fail(409,'REVISAR');
@@ -72,12 +86,12 @@ export function totalizarGira(g,dados,p){
   if(pendentes)motivos.push('Movimentos pendentes no banco');
   if(naoIdentificados.quantidade)motivos.push('Movimentos sem decisão');
   if(caixa.diferenca!==0)motivos.push('Diferença no caixa físico');
-  return {...t,bancoFinal:banco?.centavos??null,provedor:banco?.provedor??null,lote:loteGira(dados),
+  return {...t,revisao:dados.revisao||'',bancoFinal:banco?.centavos??null,provedor:banco?.provedor??null,lote:loteGira(dados),
     linhasBanco,linhas:p.linhas,pendentes,provisorio:motivos.length>0,motivos};
 }
 
 export async function operarGira(io,p,autor,agora=Date.now()){
-  conferirGira(camposGira(p,['acao','versao','evento','rifas','pendencias','caixa','linhas','banco','lote'])&&
+  conferirGira(camposGira(p,['acao','versao','evento','rifas','pendencias','caixa','linhas','banco','lote','revisao'])&&
     ['abrir','cortar','fechar'].includes(p.acao));
   const anterior=await io.atual();
   const versao=anterior?.versao||0;
@@ -99,6 +113,7 @@ export async function operarGira(io,p,autor,agora=Date.now()){
     if(anterior?.fase!=='conferencia'||agora<anterior.corte)fail(409,'REVISAR');
     const d=await io.extrato();
     if(p.lote!==loteGira(d))fail(409,'REVISAR');
+    if((p.revisao||'')!==(d.revisao||''))fail(409,'REVISAR');
     nova={...anterior,fase:'fechada',fim:agora,fechadaPor:autor,resumo:totalizarGira(anterior,d,p)};
   }
   const registro={...nova,versao:versao+1,autor,quando:agora};

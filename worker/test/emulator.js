@@ -1,3 +1,4 @@
+import {planoEdicao,projetar,emAberto} from '../../integridade.mjs';
 import {Miniflare} from 'miniflare';
 import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -171,7 +172,11 @@ try{
   assert.deepEqual(afterFail.movimentos,updated.movimentos);
   assert.deepEqual(afterFail.posicao,updated.posicao);
   assert.equal(afterFail.historico[0].estado,'erro');
-  for(const [path,original] of Object.entries(legacy))assert.deepEqual(await fixture(path),original);
+  for(const [path,original] of Object.entries(legacy)){
+    const financeiro=await fixture(path);
+    if(path==='axe_financeiro')delete financeiro.baixasIntegradas;
+    assert.deepEqual(financeiro,original);
+  }
   console.log('OK · 30 dias, bloqueio, dupla importação, pendente → confirmado, retorno vazio e legado intacto');
   // Uma solicitação de unknown já foi recusada no início do teste de extrato.
   for(let i=0;i<9;i++)await check(unknown,403);
@@ -199,6 +204,25 @@ try{
   assert.equal(await fixture(baseManual+'fichas/'+other.id),null);
   assert.equal(await fixture(baseManual+'historico/'+other.id),null);
   assert.equal((await fixture(baseManual+'destinos/mensalidades_m1')).usado,6500);
+  const patchUsuario=async(u,patch)=>{
+    const r=await fetch(base+'.json?ns=demo-tuluca-default-rtdb&auth='+encodeURIComponent(u.idToken),{
+      method:'PATCH',redirect:'error',body:JSON.stringify(patch),headers:{'Content-Type':'application/json'}
+    });
+    return r.status;
+  };
+  const paga=projetar(await fixture('axe_financeiro'));
+  assert.equal(paga.mensalidades[0].status,'pago');
+  assert.equal(paga.lancamentos.filter(l=>l._virtual).length,1);
+  const atrasado=projetar(legacy.axe_financeiro);
+  atrasado.mensalidades[0].status='pago';
+  atrasado.mensalidades[0].lancamentoId='baixa';
+  atrasado.lancamentos.push({id:'baixa',valor:65,status:'confirmado',tipo:'receita'});
+  const duplicado=planoEdicao(legacy.axe_financeiro,atrasado,boss.localId,'conflito');
+  assert.equal(await patchUsuario(boss,duplicado),401);
+  assert.equal(await fixture('auditoria_financeiro/conflito'),null);
+  assert.deepEqual(await fixture('axe_financeiro/lancamentos'),legacy.axe_financeiro.lancamentos);
+  await manual(boss,409,{...other,itens:[{tipo:'lancamentos',alvo:'baixa',limite:6500,centavos:6500}]});
+  console.log('OK · baixa manual atrasada e segundo Pix recusados sem lançamento duplicado');
   const undo={...winner,versao:1,acao:'desfazer',itens:undefined};
   await manual(tes,403,undo);
   await manual(boss,200,undo);
@@ -228,7 +252,11 @@ try{
   await fixture('picpay/controle/conciliador',conciliador.localId);
   await fixture('picpay/autorizacoes/conciliar',false);
   await manual(tes,403,abrir);
-  for(const [path,original] of Object.entries(legacy))assert.deepEqual(await fixture(path),original);
+  for(const [path,original] of Object.entries(legacy)){
+    const financeiro=await fixture(path);
+    if(path==='axe_financeiro')delete financeiro.baixasIntegradas;
+    assert.deepEqual(financeiro,original);
+  }
   console.log('OK · concorrência por item e por Pix, parcial, auditoria, reversão, recusa atômica e legado intacto');
   await mf.dispose();mf=new Miniflare(options);
   await fixture('picpay/autorizacoes/conciliar',true);
@@ -241,6 +269,10 @@ try{
   const div={...cem,itens:[p1.itens[0],{tipo:'devedores',alvo:'d1',limite:1500,centavos:1500},
     {tipo:'lancamentos',alvo:'rifa',limite:2000,centavos:2000}]};
   assert.equal((await manual(tes,200,div)).restante,0);
+  const rateio=projetar(await fixture('axe_financeiro'));
+  assert.equal(rateio.devedores[0].status,'pago');
+  assert.equal(rateio.lancamentos.filter(l=>l._virtual).reduce((s,l)=>s+l.valor,0),80);
+  assert.equal(rateio.lancamentos.find(l=>l.id==='rifa')._integrado,true);
   await manual(boss,200,{...cem,acao:'desfazer',versao:1,itens:undefined});
   for(const k of ['mensalidades_m1','devedores_d1','lancamentos_rifa'])
     assert.equal((await fixture(baseManual+'destinos/'+k)).usado,0);
@@ -252,7 +284,11 @@ try{
   await manual(boss,200,{...vinte,acao:'desfazer',versao:1,itens:undefined});
   assert.equal((await fixture(baseManual+'destinos/mensalidades_m1')).usado,4500);
   assert.equal((await manual(second,200,{id:sessenta.id,acao:'abrir'})).restante,1500);
-  for(const [path,original] of Object.entries(legacy))assert.deepEqual(await fixture(path),original);
+  for(const [path,original] of Object.entries(legacy)){
+    const financeiro=await fixture(path);
+    if(path==='axe_financeiro')delete financeiro.baixasIntegradas;
+    assert.deepEqual(financeiro,original);
+  }
   assert.deepEqual((await check(tes,200,'extrato')).posicao,updated.posicao);
   console.log('OK · divisão em três, estorno completo, excedente e preservação do Pix posterior');
   const before=await fixture(baseManual);
@@ -275,7 +311,10 @@ try{
   assert.equal(registros.v_2.antes,'a');assert.equal(registros.v_2.trabalhadorId,'');
   assert.equal(registros.v_2.autor,boss.localId);
   for(const path of ['historico','fichas','destinos'])assert.deepEqual(await fixture(baseManual+path),before[path]);
-  assert.deepEqual(await fixture('axe_financeiro'),legacy.axe_financeiro);
+  {
+    const {baixasIntegradas,...originais}=await fixture('axe_financeiro');
+    assert.deepEqual(originais,legacy.axe_financeiro);
+  }
   console.log('OK · vínculo de terceiro auditado e removível, saldo parcial, autorização e isolamento');
   await mf.dispose();mf=new Miniflare(options);
   const proposto={...vinte,versao:2,vinculo:1,itens:[{...p1.itens[0],centavos:2000}]};
@@ -289,7 +328,10 @@ try{
   const novo=await inserir('t_novo',2000);
   await manual(tes,200,{...novo,vinculo:0,itens:proposto.itens});
   await manual(boss,200,{...novo,versao:1,acao:'desfazer',itens:undefined});
-  assert.deepEqual(await fixture('axe_financeiro'),legacy.axe_financeiro);
+  {
+    const {baixasIntegradas,...originais}=await fixture('axe_financeiro');
+    assert.deepEqual(originais,legacy.axe_financeiro);
+  }
   console.log('OK · vínculo alterado recusa sugestão antiga, confirmação assistida auditada e reversível');
   const gira=(u,status,p)=>check(u,status,'gira',p);
   await gira(tes,503,{acao:'abrir'});
@@ -322,14 +364,24 @@ try{
   const aberta=await check(tes,200,'extrato');
   assert.equal(aberta.agenda.intervalo,10);assert.equal(aberta.gira.bancoInicial,21745);
   await fixture(path+'extrato/movimentos/t_gira',{...source,instante:Date.now(),centavos:3000});
+  const movGira=await fixture(path+'extrato/movimentos/t_gira');
+  await manual(tes,200,{...p1,id:'t_gira',valor:3000,instante:movGira.instante,
+    itens:[{tipo:'transferencia',centavos:3000,detalhe:'Transferência interna'}]});
   const corte=await gira(second,200,{acao:'cortar',versao:1});
   assert.equal(corte.fase,'conferencia');
-  const fechar={acao:'fechar',versao:2,caixa:11500,lote:inicial.posicao.lote,
+  const fechar={acao:'fechar',revisao:inicial.revisao,versao:2,caixa:11500,lote:inicial.posicao.lote,
     linhas:[{forma:'Dinheiro',sentido:'entrada',categoria:'Cantina',centavos:1500}],banco:[]};
   await gira(tes,409,{...fechar,lote:'anterior'});
+  await gira(boss,409,fechar);
+  fechar.revisao=(await check(tes,200,'extrato')).revisao;
+  const decisao={id:'t_gira',sentido:'entrada',centavos:3000,categoria:'Rifa'};
+  await gira(boss,409,{...fechar,banco:[decisao]});
+  fechar.banco=[{...decisao,categoria:'Usar conciliação'}];
   const fim=await gira(boss,200,fechar);
+  assert.equal(fim.resumo.transferencias,3000);
+  console.log('OK · transferência não pode virar receita de rifa. Revisão vencida recusada');
   assert.equal(fim.resumo.caixa.diferenca,0);assert.equal(fim.resumo.receitas,1500);
-  assert.equal(fim.resumo.naoIdentificados.entrada,3000);
+  assert.equal(fim.resumo.naoIdentificados.entrada,0);
   assert.equal(fim.resumo.provisorio,true);
   assert.equal(fim.fechadaPor,boss.localId);
   await gira(second,409,fechar);
@@ -337,7 +389,11 @@ try{
   assert.equal(final.fechamentos.length,1);
   assert.equal(Object.keys(await fixture(path+'giras/historico')).length,3);
   assert.deepEqual(final.posicao,inicial.posicao);
-  for(const [k,v] of Object.entries(legacy))assert.deepEqual(await fixture(k),v);
+  for(const [k,v] of Object.entries(legacy)){
+    const atual=await fixture(k);
+    if(k==='axe_financeiro')delete atual.baixasIntegradas;
+    assert.deepEqual(atual,v);
+  }
   console.log('OK · agendamento simulado sem duplicidade, gira concorrente, corte e fechamento provisório sem apropriar Pix');
   // Avança o relógio da última execução simulada sem fazer qualquer chamada externa.
   await fixture(lock,null);
@@ -355,6 +411,29 @@ try{
   await rodar();
   assert.equal(await fixture(lock),null);
   console.log('OK · consentimento expirado suspende agenda sem perder posição. Agenda desligada não abre reserva.');
+  const antigo=await fixture('axe_financeiro');
+  assert.equal(emAberto(projetar(antigo).mensalidades[0]),20);
+  function incluir(base,u,id){
+    const vista=projetar(base);
+    vista.lancamentos.push({id,valor:10,tipo:'receita',status:'confirmado'});
+    return planoEdicao(base,vista,u.localId,'evento'+id);
+  }
+  const loteA=incluir(antigo,boss,'A'),loteB=incluir(antigo,tes,'B');
+  assert.equal(await patchUsuario(boss,loteA),200);
+  assert.equal(await patchUsuario(tes,loteB),401);
+  assert.equal(await fixture('auditoria_financeiro/eventoB'),null);
+  const originalA=await fixture('');
+  assert.equal(await patchUsuario(tes,incluir(originalA.axe_financeiro,tes,'B')),200);
+  const apos=await fixture('axe_financeiro');
+  assert.deepEqual(apos.lancamentos.map(l=>l.id),['manual','rifa','A','B']);
+  assert.equal(apos._edicao.versao,2);
+  assert.deepEqual(apos.baixasIntegradas,antigo.baixasIntegradas);
+  assert.deepEqual(await fixture('.settings/rules'),JSON.parse(readFileSync('database.rules.json','utf8')));
+  assert.equal(await fixture('restauracaoIsolada'),null);
+  await fixture('restauracaoIsolada',JSON.parse(JSON.stringify(originalA)));
+  assert.deepEqual(await fixture('restauracaoIsolada'),originalA);
+  assert.deepEqual(await fixture('axe_financeiro'),apos);
+  console.log('OK · escrita vencida negada, nova tentativa preservou A e B. Cópia sintética restaurada à parte, sem perder B');
 }finally{
   if(seeded)await fixture('',null);
   await mf.dispose();

@@ -2,7 +2,7 @@ import {initializeApp,initializeServerApp,deleteApp,setLogLevel} from '@firebase
 import {initializeAuth,inMemoryPersistence,connectAuthEmulator,signInWithEmailAndPassword} from '@firebase/auth';
 import {getDatabase,connectDatabaseEmulator,forceWebSockets,ref,get,set,update,serverTimestamp,goOffline,query,orderByChild,startAt,endBefore,limitToLast} from '@firebase/database';
 import {equalTo,limitToFirst} from '@firebase/database';
-import {resumo} from '../../conciliacao.mjs';
+import {resumo,visaoFinanceira} from '../../conciliacao.mjs';
 import {planejar} from '../../agenda.mjs';
 import {intervalo} from './extrato.js';
 import {deadline,fail} from './errors.js';
@@ -98,13 +98,17 @@ export async function session(env,token,fn,conciliador){
           ['historico/'+id+'/'+ev]:{...evento,quando:serverTimestamp()}
         };
         for(const [key,saldo] of Object.entries(destinos))changes['destinos/'+key]={...saldo,id,evento:ev};
-        try{await deadline(update(ref(db,manual),changes),6000)}
+        const patch=Object.fromEntries(Object.entries(changes).map(([k,v])=>[manual+k,v]));
+        patch[manual+'revisao']=ev;
+        patch['axe_financeiro/baixasIntegradas/'+depois.referencia]={...visaoFinanceira(depois),evento:ev};
+        try{await deadline(update(ref(db),patch),6000)}
         catch(err){if(denied(err))fail(409,'REVISAR');throw err}
       }
     });
     async function extrato(conciliar){
       const {inicio,fim,from,to}=intervalo();
       const root=acct+'extrato/';
+      const revisao=conciliar?await ler('manual/revisao'):null;
       const [p,m,h,fichas]=await deadline(Promise.all([
         get(ref(db,root+'posicao')),
         get(query(ref(db,root+'movimentos'),orderByChild('instante'),startAt(inicio),endBefore(fim),limitToLast(501))),
@@ -117,7 +121,8 @@ export async function session(env,token,fn,conciliador){
         movimentos.unshift({...row,id,...(conciliar?resumo(row,fichas.child(id).val()):{})});
       });
       h.forEach(child=>{historico.unshift(child.val())});
-      const extra={};
+      const extra=conciliar?{revisao:revisao||''}:{};
+      if(conciliar&&fichas.size>500)fail(409,'REVISAR');
       if(__LOCAL_TEST__&&conciliar&&env.GIRA_ATIVA==='true'){
         extra.gira=await atual();
         extra.fechamentos=[];

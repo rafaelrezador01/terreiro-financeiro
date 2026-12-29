@@ -1063,6 +1063,8 @@ button,input,select,textarea,.btn,.chip,.form-control{font-family:inherit;letter
 </div>
 <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="false"></div>
 <script type="module">
+import {projetar,planoEdicao,emAberto,jaRecebido} from './integridade.mjs';
+let baseFinanceira={},baseDoModal=null;
 // Firebase SDK
 import{initializeApp}from'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import{getDatabase,ref,onValue,get,update}from'https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js';
@@ -1136,7 +1138,7 @@ async function abrirPicPay(){
       if(!response.ok)throw Object.assign(Error(body.erro),{blocked:['DESLIGADO','EXTRATO_DESLIGADO'].includes(body.erro)});
       return body;
     });
-    await montar(root,call,signal,false,()=>db);
+    await montar(root,call,signal,false,()=>normalizarDB(baseFinanceira));
   }catch{if(!signal.aborted)root.textContent='Extrato indisponível. Os demais módulos continuam disponíveis.';}
 }
 const firebaseApp=initializeApp(firebaseConfig);
@@ -1183,12 +1185,8 @@ let _preImportacaoBanco=null;
 function normalizarDB(data,auditoriaAtual=[]){
   const origem=data&&typeof data==='object'?data:{};
   return{
-    trabalhadores:Array.isArray(origem.trabalhadores)?origem.trabalhadores:[],
-    mensalidades:Array.isArray(origem.mensalidades)?origem.mensalidades:[],
-    lancamentos:Array.isArray(origem.lancamentos)?origem.lancamentos:[],
-    rifas:Array.isArray(origem.rifas)?origem.rifas:[],
-    cantina:Array.isArray(origem.cantina)?origem.cantina:[],
-    devedores:Array.isArray(origem.devedores)?origem.devedores:[],
+    ...Object.fromEntries(['trabalhadores','mensalidades','lancamentos','rifas','cantina','devedores']
+      .map(k=>[k,Object.values(origem[k]||{}).filter(Boolean)])),
     auditoria:Array.isArray(auditoriaAtual)?auditoriaAtual:[]
   };
 }
@@ -1332,34 +1330,21 @@ function carregarAuditoriaPorPerfil(){
     _pararEscutaAuditoria=onValue(auditoriaRef,snapshot=>{
       const dados=snapshot.val()||{};
       db.auditoria=Array.isArray(dados)?dados.filter(Boolean):Object.values(dados);
+      incluirHistoricoLegado();
       if(primeira){primeira=false;resolve();}
     },erro=>{if(primeira){primeira=false;reject(erro);}else console.error('Falha ao carregar auditoria:',erro);});
   });
 }
+function incluirHistoricoLegado(){
+  if(!isSupremo())return;
+  const existentes=new Set((db.auditoria||[]).map(e=>String(e.id)));
+  for(const e of _auditoriaLegada)if(e?.id&&!existentes.has(String(e.id)))db.auditoria.push(e);
+}
 async function migrarAuditoriaLegadaSeNecessario(){
   if(!isSupremo())return;
-  const possuiMetaLegada=ENTIDADES_AUDITAVEIS.some(cfg=>(db[cfg.chave]||[]).some(registro=>Object.keys(registro||{}).some(chave=>CAMPOS_META_AUDITORIA.has(chave))));
-  if(!_auditoriaLegada.length&&!possuiMetaLegada)return;
-  const existentes=new Set((db.auditoria||[]).map(e=>String(e.id)));
-  const atualizacoes={
-    'axe_financeiro':{
-      trabalhadores:db.trabalhadores,
-      mensalidades:db.mensalidades.map(registroSemMeta),
-      lancamentos:db.lancamentos.map(registroSemMeta),
-      rifas:db.rifas.map(registroSemMeta),
-      cantina:db.cantina.map(registroSemMeta),
-      devedores:db.devedores.map(registroSemMeta)
-    }
-  };
-  _auditoriaLegada.forEach(e=>{
-    if(e?.id&&!existentes.has(String(e.id)))atualizacoes['auditoria_financeiro/'+e.id]=e;
-  });
-  await update(raizRef,atualizacoes);
-  db.mensalidades=db.mensalidades.map(registroSemMeta);
-  db.lancamentos=db.lancamentos.map(registroSemMeta);
-  db.rifas=db.rifas.map(registroSemMeta);
-  db.cantina=db.cantina.map(registroSemMeta);
-  _auditoriaLegada=[];
+  // O histórico legado permanece preservado na origem. Não regravar
+  // o financeiro no login nem atribuir eventos antigos ao usuário atual.
+  incluirHistoricoLegado();
   atualizarBaseAuditoria();
 }
 
@@ -1493,33 +1478,42 @@ function abrirHistoricoModulo(entidade,titulo){
 }
 // ──────────────────────────────────────────────────────────────────────────
 
-// Salva tudo no Firebase e informa falhas de persistência.
-function salvarDB(){
-  if(!firebaseAuth.currentUser){
-    notificar('error','Sessão encerrada','Entre novamente antes de salvar qualquer alteração.');
-    return Promise.resolve(false);
-  }
-  prepararAuditoriaAntesSalvar();
-  const eventos=_eventosAuditoriaPendentes.splice(0);
-  _salvamentosPendentes++;
-  const payload=JSON.parse(JSON.stringify({
-    trabalhadores:db.trabalhadores,
-    mensalidades:db.mensalidades.map(registroSemMeta),
-    lancamentos:db.lancamentos.map(registroSemMeta),
-    rifas:db.rifas.map(registroSemMeta),
-    cantina:db.cantina.map(registroSemMeta),
-    devedores:db.devedores.map(registroSemMeta)
-  }));
-  const atualizacoes={'axe_financeiro':payload};
-  eventos.forEach(evento=>{atualizacoes['auditoria_financeiro/'+evento.id]=evento;});
-  return update(raizRef,atualizacoes).then(()=>{notificar('success','Alterações salvas','Os dados foram salvos com sucesso.',2600);return true;}).catch(erro=>{
-    _eventosAuditoriaPendentes.unshift(...eventos);
-    console.error('Falha ao salvar no Firebase:',erro);
-    notificar('error','Falha ao salvar','Não foi possível salvar os dados. Verifique sua conexão e tente novamente.',6500);
+function aplicarBase(bruto){
+  baseFinanceira=bruto||{};
+  db={...projetar(baseFinanceira),auditoria:db.auditoria};
+  atualizarBaseAuditoria();
+}
+async function salvarDB(){
+  const user=firebaseAuth.currentUser;
+  if(!user||_salvamentosPendentes){
+    aplicarBase(baseFinanceira);
+    notificar('error','Gravação indisponível','Confira a sessão e aguarde o salvamento anterior.');
     return false;
-  }).finally(()=>{
-    _salvamentosPendentes=Math.max(0,_salvamentosPendentes-1);
-  });
+  }
+  _salvamentosPendentes++;
+  try{
+    if(baseDoModal&&baseDoModal!==baseFinanceira)throw Error('REVISAR');
+    const patch=planoEdicao(baseFinanceira,db,user.uid,uid());
+    if(!patch)return true;
+    prepararAuditoriaAntesSalvar();
+    for(const evento of _eventosAuditoriaPendentes.splice(0))patch['auditoria_financeiro/'+evento.id]=evento;
+    await update(raizRef,JSON.parse(JSON.stringify(patch)));
+    notificar('success','Alterações salvas','Os dados foram salvos com sucesso.',2600);
+    return true;
+  }catch{
+    _eventosAuditoriaPendentes=[];
+    closeModal();
+    aplicarBase(baseFinanceira);
+    try{
+      const snap=await get(dbRef);
+      if(firebaseAuth.currentUser===user)aplicarBase(snap.val());
+    }catch{}
+    if(firebaseAuth.currentUser===user){
+      navigate(paginaAtual);
+      notificar('error','Confira antes de repetir','Gravação não confirmada. Confira a conexão e os dados atuais. Registros conciliados só podem ser desfeitos no banco pelo Supremo.',9500);
+    }
+    return false;
+  }finally{_salvamentosPendentes=Math.max(0,_salvamentosPendentes-1)}
 }
 
 // Carrega do Firebase e escuta mudanças em tempo real, inclusive banco vazio.
@@ -1537,8 +1531,7 @@ function carregarDB(){
     _pararEscutaDB=onValue(dbRef,(snapshot)=>{
       const bruto=snapshot.val();
       _auditoriaLegada=Array.isArray(bruto?.auditoria)?bruto.auditoria.filter(Boolean):[];
-      db=normalizarDB(bruto,db.auditoria);
-      atualizarBaseAuditoria();
+      aplicarBase(bruto);
       if(!_iniciado){
         _iniciado=true;
         resolve();
@@ -1636,6 +1629,7 @@ function navigate(page){
 }
 
 function openModal(title,body,footer){
+  baseDoModal=baseFinanceira;
   _focoAntesModal=document.activeElement;
   document.getElementById('modalTitle').textContent=title;
   document.getElementById('modalBody').innerHTML=body;
@@ -1649,6 +1643,7 @@ function openModal(title,body,footer){
   });
 }
 function closeModal(){
+  baseDoModal=null;
   const overlay=document.getElementById('modalOverlay');
   overlay.classList.remove('open');
   overlay.setAttribute('aria-hidden','true');
@@ -1794,6 +1789,7 @@ function encerrarAplicativoLocal(){
   _appInicializando=false;
   _salvamentosPendentes=0;
   perfilAcessoAtual={perfil:'usuario',ativo:true};
+  baseFinanceira={};baseDoModal=null;
   db=normalizarDB(null,[]);
   bancoDB={importacoes:[],transacoes:[]};
   filtroTipoBanco='todos';
@@ -1875,7 +1871,8 @@ function nomeFormaPagamento(valor){
 function grupoFormaPagamento(valor){
   const forma=nomeFormaPagamento(valor).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
   if(/dinheiro|especie|cash/.test(forma))return'dinheiro';
-  if(/pix|cart|credito|debito|boleto|transfer|ted|doc|banco|deposito/.test(forma))return'bancario';
+  if(/cart|credito|debito/.test(forma))return'cartao';
+  if(/pix|boleto|transfer|ted|doc|banco|deposito/.test(forma))return'bancario';
   return'outros';
 }
 function lancamentosAtePeriodoAnterior(mes,ano){
@@ -1918,7 +1915,7 @@ function resumoGruposDetalhamento(itens,campo='total'){
     const grupo=item.grupo||'outros';
     acc[grupo]=(acc[grupo]||0)+(Number(item[campo])||0);
     return acc;
-  },{bancario:0,dinheiro:0,outros:0});
+  },{bancario:0,dinheiro:0,cartao:0,outros:0});
 }
 function abrirDetalheEntradasDashboard(){
   const mes=filtroMes,ano=filtroAno;
@@ -1926,9 +1923,10 @@ function abrirDetalheEntradasDashboard(){
   const total=itens.reduce((s,i)=>s+i.total,0);
   const grupos=resumoGruposDetalhamento(itens,'total');
   const linhas=itens.length?itens.map(i=>'<tr><td><strong>'+escapeHTML(i.forma)+'</strong><div class="text-muted">'+i.qtd+' lançamento(s)</div></td><td class="num valor-positivo">'+fmt(i.total)+'</td></tr>').join(''):'<tr><td colspan="2"><div class="empty">Nenhuma entrada neste período.</div></td></tr>';
+  const cartao=grupos.cartao?'<div class="finance-detail-box"><div class="finance-detail-box-label">Cartão · liquidação a conferir</div><div class="finance-detail-box-value">'+fmt(grupos.cartao)+'</div></div>':'';
   const outros=grupos.outros?'<div class="finance-detail-box"><div class="finance-detail-box-label">Outros / não informado</div><div class="finance-detail-box-value">'+fmt(grupos.outros)+'</div></div>':'';
   openModal('Entradas por forma de pagamento — '+mesNome(mes)+'/'+ano,
-    '<div class="finance-detail-summary"><div class="finance-detail-box"><div class="finance-detail-box-label">Banco / meios digitais</div><div class="finance-detail-box-value valor-positivo">'+fmt(grupos.bancario)+'</div></div><div class="finance-detail-box"><div class="finance-detail-box-label">Dinheiro</div><div class="finance-detail-box-value valor-positivo">'+fmt(grupos.dinheiro)+'</div></div>'+outros+'</div>'+ 
+    '<div class="finance-detail-summary"><div class="finance-detail-box"><div class="finance-detail-box-label">Meios bancários registrados</div><div class="finance-detail-box-value valor-positivo">'+fmt(grupos.bancario)+'</div></div><div class="finance-detail-box"><div class="finance-detail-box-label">Dinheiro</div><div class="finance-detail-box-value valor-positivo">'+fmt(grupos.dinheiro)+'</div></div>'+cartao+outros+'</div>'+
     '<div class="table-wrap"><table class="finance-detail-table"><thead><tr><th>Forma de pagamento</th><th>Total</th></tr></thead><tbody>'+linhas+'</tbody><tfoot><tr><td>Total das entradas</td><td class="num valor-positivo">'+fmt(total)+'</td></tr></tfoot></table></div>'+ 
     '<div class="finance-detail-note">Este detalhamento usa o campo <strong>Pagamento</strong> dos mesmos lançamentos que formam o total de Entradas do Dashboard. Nenhum valor é recalculado ou alterado.</div>',
     '<button class="btn btn-primary" onclick="closeModal()">Fechar</button>');
@@ -1940,9 +1938,10 @@ function abrirDetalheSaldoInicialDashboard(){
   const grupos=resumoGruposDetalhamento(itens,'saldo');
   const ant=periodoAnterior(mes,ano);
   const linhas=itens.length?itens.map(i=>'<tr><td><strong>'+escapeHTML(i.forma)+'</strong><div class="text-muted">'+i.qtd+' lançamento(s) anteriores</div></td><td class="num valor-positivo">'+fmt(i.entradas)+'</td><td class="num valor-negativo">'+fmt(i.saidas)+'</td><td class="num '+(i.saldo>=0?'valor-positivo':'valor-negativo')+'">'+fmt(i.saldo)+'</td></tr>').join(''):'<tr><td colspan="4"><div class="empty">Não há lançamentos anteriores a este período.</div></td></tr>';
+  const cartao=grupos.cartao?'<div class="finance-detail-box"><div class="finance-detail-box-label">Cartão · liquidação a conferir</div><div class="finance-detail-box-value">'+fmt(grupos.cartao)+'</div></div>':'';
   const outros=grupos.outros?'<div class="finance-detail-box"><div class="finance-detail-box-label">Outros / não informado</div><div class="finance-detail-box-value '+(grupos.outros>=0?'valor-positivo':'valor-negativo')+'">'+fmt(grupos.outros)+'</div></div>':'';
   openModal('Composição do saldo inicial — até '+mesNome(ant.mes)+'/'+ant.ano,
-    '<div class="finance-detail-summary"><div class="finance-detail-box"><div class="finance-detail-box-label">Saldo banco / digital</div><div class="finance-detail-box-value '+(grupos.bancario>=0?'valor-positivo':'valor-negativo')+'">'+fmt(grupos.bancario)+'</div></div><div class="finance-detail-box"><div class="finance-detail-box-label">Saldo em dinheiro</div><div class="finance-detail-box-value '+(grupos.dinheiro>=0?'valor-positivo':'valor-negativo')+'">'+fmt(grupos.dinheiro)+'</div></div>'+outros+'</div>'+ 
+    '<div class="finance-detail-summary"><div class="finance-detail-box"><div class="finance-detail-box-label">Movimentos bancários registrados</div><div class="finance-detail-box-value '+(grupos.bancario>=0?'valor-positivo':'valor-negativo')+'">'+fmt(grupos.bancario)+'</div></div><div class="finance-detail-box"><div class="finance-detail-box-label">Saldo em dinheiro</div><div class="finance-detail-box-value '+(grupos.dinheiro>=0?'valor-positivo':'valor-negativo')+'">'+fmt(grupos.dinheiro)+'</div></div>'+cartao+outros+'</div>'+
     '<div class="table-wrap"><table class="finance-detail-table"><thead><tr><th>Pagamento</th><th class="num">Entradas</th><th class="num">Saídas</th><th class="num">Saldo</th></tr></thead><tbody>'+linhas+'</tbody><tfoot><tr><td>Saldo inicial</td><td></td><td></td><td class="num '+(saldo>=0?'valor-positivo':'valor-negativo')+'">'+fmt(saldo)+'</td></tr></tfoot></table></div>'+ 
     '<div class="finance-detail-note">O saldo inicial continua sendo exatamente o saldo acumulado calculado pelo sistema. Aqui ele apenas é separado conforme a forma de pagamento registrada nos lançamentos anteriores (entradas − saídas).</div>',
     '<button class="btn btn-primary" onclick="closeModal()">Fechar</button>');
@@ -1961,9 +1960,9 @@ function renderDashboard(){
   const mm=mmTodos.filter(m=>m.status!=='isento'); // isentos fora dos totais
   const pg=mm.filter(m=>m.status==='pago');
   const pe=mm.filter(m=>m.status==='pendente');
-  const recebMens=pg.reduce((a,m)=>a+m.valor,0);
+  const recebMens=mm.reduce((a,m)=>a+jaRecebido(m),0);
   const totalMens=mm.reduce((a,m)=>a+m.valor,0);
-  const pct=mm.length?Math.round(pg.length/mm.length*100):0;
+  const pct=totalMens?Math.round(recebMens/totalMens*100):0;
   const ina=db.mensalidades.filter(m=>m.status==='pendente'&&idsValidos.has(m.trabalhadorId)&&(m.ano<ano||(m.ano===ano&&m.mes<mes)));
 
   let al='';
@@ -2027,7 +2026,7 @@ function renderMens(){
   const pg=listaCobrada.filter(m=>m.status==='pago');
   const pe=listaCobrada.filter(m=>m.status==='pendente');
   const totalV=listaCobrada.reduce((a,m)=>a+m.valor,0);
-  const recV=pg.reduce((a,m)=>a+m.valor,0);
+  const recV=listaCobrada.reduce((a,m)=>a+jaRecebido(m),0);
   let lin='';
   if(lista.length===0){
     lin='<tr><td colspan="6"><div class="empty"><div class="empty-icon">&#128203;</div><p>Nenhuma mensalidade para '+mesNome(mes)+'/'+ano+'</p><p class="text-muted">Clique em &quot;Gerar mes&quot; para criar automaticamente</p></div></td></tr>';
@@ -2039,10 +2038,10 @@ function renderMens(){
         lin+='<tr style="opacity:0.7;"><td><input type="checkbox" class="cb-select cb-mens" data-id="'+m.id+'" disabled title="Isento neste mês"></td><td><strong>'+escapeHTML(t.nome||'?')+'</strong>'+(t.apelido?'<br><span class="text-muted">'+escapeHTML(t.apelido)+'</span>':'')+'</td><td><span class="text-muted">—</span></td><td><span class="badge badge-cinza">Isento</span></td><td>—</td><td><span class="text-muted" style="font-size:12px;">Mês de entrada</span></td></tr>';
       }else{
         const titulo=m.status==='pago'?'Selecionar para estorno em massa':'Selecionar para baixa em massa';
-        const seletor=temPermissao('mensalidades_admin')?'<input type="checkbox" class="cb-select cb-mens" data-id="'+m.id+'" onchange="atualizarBulkMens()" title="'+titulo+'">':'—';
+        const seletor=!m._integrado&&temPermissao('mensalidades_admin')?'<input type="checkbox" class="cb-select cb-mens" data-id="'+m.id+'" onchange="atualizarBulkMens()" title="'+titulo+'">':'—';
         const historico=somentePermissao('auditoria_visualizar','<button class="btn btn-sm btn-ghost" title="Histórico" onclick="abrirHistoricoRegistro(\'mensalidade\',\''+m.id+'\',\'Mensalidade de '+escapeAttr(t.nome||'?')+'\')">&#128337;</button>');
-        const acao=m.status==='pendente'?somentePermissao('mensalidades_operar','<button class="btn btn-sm btn-primary" onclick="darBaixa(\''+m.id+'\')">&#10003; Dar baixa</button>'):somentePermissao('mensalidades_admin','<button class="btn btn-sm btn-ghost" onclick="estornar(\''+m.id+'\')">&#8617; Estornar</button>');
-        lin+='<tr><td>'+seletor+'</td><td><strong>'+escapeHTML(t.nome||'?')+'</strong>'+(t.apelido?'<br><span class="text-muted">'+escapeHTML(t.apelido)+'</span>':'')+'</td><td>'+fmt(m.valor)+'</td><td><span class="badge '+(m.status==='pago'?'badge-verde':'badge-vermelho')+'">'+(m.status==='pago'?'Pago':'Pendente')+'</span></td><td>'+(m.dataPagamento?fmtData(m.dataPagamento):'-')+'</td><td><div style="display:flex;gap:6px;align-items:center;justify-content:flex-end;">'+historico+acao+'</div></td></tr>';
+        const acao=m._integrado?'Vínculo bancário':m.status==='pendente'?somentePermissao('mensalidades_operar','<button class="btn btn-sm btn-primary" onclick="darBaixa(\''+m.id+'\')">&#10003; Dar baixa</button>'):somentePermissao('mensalidades_admin','<button class="btn btn-sm btn-ghost" onclick="estornar(\''+m.id+'\')">&#8617; Estornar</button>');
+        lin+='<tr><td>'+seletor+'</td><td><strong>'+escapeHTML(t.nome||'?')+'</strong>'+(t.apelido?'<br><span class="text-muted">'+escapeHTML(t.apelido)+'</span>':'')+'</td><td>'+fmt(m.valor)+(m._restante?' · faltam '+fmt(m._restante):'')+'</td><td><span class="badge '+(m.status==='pago'?'badge-verde':'badge-vermelho')+'">'+(m.status==='pago'?'Pago':'Pendente')+'</span></td><td>'+(m.dataPagamento?fmtData(m.dataPagamento):'-')+'</td><td><div style="display:flex;gap:6px;align-items:center;justify-content:flex-end;">'+historico+acao+'</div></td></tr>';
       }
     });
   }
@@ -2121,8 +2120,9 @@ function baixaMassa(){if(!exigirPermissao('mensalidades_admin','dar baixa em mas
     '<button class="btn btn-primary" onclick="confirmarBaixaMassa()">✓ Confirmar baixa em massa</button>'
   );
 }
-function confirmarBaixaMassa(){if(!exigirPermissao('mensalidades_admin','dar baixa em massa'))return;
+async function confirmarBaixaMassa(){if(!exigirPermissao('mensalidades_admin','dar baixa em massa'))return;
   const ids=_idsBaixaMassa;
+  if(db.mensalidades.some(m=>m._integrado&&ids?.includes(m.id)))return alert('Revise o vínculo bancário.');
   if(!ids||!ids.length){alert('Nenhuma mensalidade selecionada.');return;}
   const data=document.getElementById('bxDataMassa').value;
   const forma=document.getElementById('bxFormaMassa').value;
@@ -2130,7 +2130,7 @@ function confirmarBaixaMassa(){if(!exigirPermissao('mensalidades_admin','dar bai
   if(!forma){alert('Informe a forma de pagamento.');return;}
   ids.forEach(id=>{
     const m=db.mensalidades.find(x=>x.id===id);
-    if(!m||m.status==='pago')return;
+    if(!m||m._integrado||m.status!=='pendente')return;
     const t=db.trabalhadores.find(x=>x.id===m.trabalhadorId)||{};
     if(trabIsentoNoPeriodo(t,m.mes,m.ano))return;
     m.status='pago';
@@ -2139,7 +2139,7 @@ function confirmarBaixaMassa(){if(!exigirPermissao('mensalidades_admin','dar bai
     db.lancamentos.push({id:lancId,data,tipo:'receita',categoria:'Mensalidade',descricao:'Mensalidade '+t.nome+' \u2014 '+mesNome(m.mes)+'/'+m.ano,valor:m.valor,formaPagamento:forma,status:'confirmado'});
     m.lancamentoId=lancId;
   });
-  salvarDB();
+  if(!await salvarDB())return;
   closeModal();
   renderMens();
 }
@@ -2239,7 +2239,7 @@ function trabsElegiveisParaCobranca(mes,ano){
   return db.trabalhadores.filter(t=>trabExisteNoPeriodo(t,mes,ano)&&trabAtivoNoPeriodo(t)&&trabElegivelParaCobranca(t,mes,ano));
 }
 // Migração segura: garante competência de entrada e histórico de isenções.
-function migrarTrabalhadores(){
+async function migrarTrabalhadores(){
   let alterou=false;
   db.trabalhadores.forEach(t=>{
     if(!t.competenciaEntrada){
@@ -2268,9 +2268,9 @@ function migrarTrabalhadores(){
     if((t.competenciaIsencao||null)!==novaCompetencia){t.competenciaIsencao=novaCompetencia;alterou=true;}
     if((t.tagIsencao||'')!==novaTag){t.tagIsencao=novaTag;alterou=true;}
   });
-  if(alterou)salvarDB();
+  if(alterou)await salvarDB();
 }
-function gerarMes(){if(!exigirPermissao('mensalidades_operar','gerar mensalidades'))return;
+async function gerarMes(){if(!exigirPermissao('mensalidades_operar','gerar mensalidades'))return;
   const mes=filtroMes,ano=filtroAno;
   const ativos=trabsValidosParaPeriodo(mes,ano);
   const isentosPermanentes=ativos.filter(t=>trabIsentoNoPeriodo(t,mes,ano));
@@ -2284,11 +2284,11 @@ function gerarMes(){if(!exigirPermissao('mensalidades_operar','gerar mensalidade
     if(!db.mensalidades.find(m=>m.mes===mes&&m.ano===ano&&m.trabalhadorId===t.id)){
       const elegivel=trabElegivelParaCobranca(t,mes,ano);
       const statusInicial=elegivel?'pendente':'isento';
-      db.mensalidades.push({id:uid(),trabalhadorId:t.id,mes,ano,valor:t.valorMensalidade||50,status:statusInicial,dataPagamento:null,obs:''});
+      db.mensalidades.push({id:uid(),trabalhadorId:t.id,mes,ano,valor:t.valorMensalidade??65,status:statusInicial,dataPagamento:null,obs:''});
       n++;
     }
   });
-  salvarDB();
+  if(!await salvarDB())return;
   const ignorados=isentosPermanentes.length?' '+isentosPermanentes.length+' trabalhador(es) com isenção vigente foram ignorados.':'';
   alert(n+' mensalidade(s) gerada(s) para '+mesNome(mes)+'/'+ano+'!'+ignorados);
   renderMens();
@@ -2370,12 +2370,14 @@ async function excluirMesMensalidades(){if(!exigirPermissao('mensalidades_admin'
 }
 
 function darBaixa(id){if(!exigirPermissao('mensalidades_operar','dar baixa em mensalidades'))return;
+  if(db.mensalidades.find(m=>m.id===id)?._integrado)return alert('Revise o vínculo bancário.');
   const m=db.mensalidades.find(x=>x.id===id);if(!m)return;
   if(m.status==='isento'){alert('Este trabalhador está isento no mês de entrada e não pode ter baixa registrada.');return;}
   const t=db.trabalhadores.find(x=>x.id===m.trabalhadorId)||{};
   openModal('Dar baixa - '+t.nome,'<div class="alert alert-amarelo">&#128176; Valor: '+fmt(m.valor)+' - '+mesNome(m.mes)+'/'+m.ano+'</div><div class="form-group"><label class="form-label">Data do pagamento</label><input type="date" class="form-control" id="bxData" value="'+hoje()+'"></div><div class="form-group"><label class="form-label">Forma de pagamento</label><select class="form-control" id="bxForma"><option>PIX</option><option>Dinheiro</option><option value="Transferencia">Transferência</option><option value="Cartao">Cartão</option></select></div>','<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="confirmarBaixa(\''+id+'\')">&#10003; Confirmar pagamento</button>');
 }
-function confirmarBaixa(id){if(!exigirPermissao('mensalidades_operar','confirmar pagamentos'))return;
+async function confirmarBaixa(id){if(!exigirPermissao('mensalidades_operar','confirmar pagamentos'))return;
+  if(db.mensalidades.find(m=>m.id===id)?._integrado)return alert('Revise o vínculo bancário.');
   const m=db.mensalidades.find(x=>x.id===id);if(!m)return;
   if(m.status==='isento'){alert('Mensalidade isenta não pode ser baixada.');return;}
   if(m.status==='pago'){alert('Esta mensalidade já está paga.');return;}
@@ -2390,7 +2392,7 @@ function confirmarBaixa(id){if(!exigirPermissao('mensalidades_operar','confirmar
   const lancId=uid();
   db.lancamentos.push({id:lancId,data:m.dataPagamento,tipo:'receita',categoria:'Mensalidade',descricao:'Mensalidade '+t.nome+' - '+mesNome(m.mes)+'/'+m.ano,valor:m.valor,formaPagamento:forma,status:'confirmado'});
   m.lancamentoId=lancId; // vincula para estorno preciso
-  salvarDB();closeModal();renderMens();
+  if(!await salvarDB())return;closeModal();renderMens();
 }
 function removerLancamentoDaMensalidade(m){
   const t=db.trabalhadores.find(x=>x.id===m.trabalhadorId)||{};
@@ -2413,25 +2415,30 @@ function removerLancamentoDaMensalidade(m){
   m.lancamentoId=null;
 }
 function estornar(id){if(!exigirPermissao('mensalidades_admin','estornar pagamentos'))return;
-  confirmar('Estornar este pagamento?',()=>{
+  if(db.mensalidades.find(m=>m.id===id)?._integrado)return alert('Revise o vínculo bancário.');
+  confirmar('Estornar este pagamento?',async()=>{
     const m=db.mensalidades.find(x=>x.id===id);if(!m||m.status!=='pago')return;
     removerLancamentoDaMensalidade(m);
-    salvarDB();renderMens();
+    if(!await salvarDB())return;renderMens();
   });
 }
 function estornoMassa(){if(!exigirPermissao('mensalidades_admin','estornar pagamentos em massa'))return;
   const ids=[...document.querySelectorAll('.cb-mens:checked')].map(c=>c.dataset.id);
-  const pagas=ids.map(id=>db.mensalidades.find(m=>m.id===id)).filter(m=>m&&m.status==='pago');
+  const pagas=ids.map(id=>db.mensalidades.find(m=>m.id===id)).filter(m=>m&&!m._integrado&&m.status==='pago');
   if(!pagas.length){alert('Nenhuma mensalidade paga foi selecionada.');return;}
-  confirmar('Estornar '+pagas.length+' pagamento(s) selecionado(s)? Os lançamentos de receita correspondentes também serão removidos.',()=>{
+  confirmar('Estornar '+pagas.length+' pagamento(s) selecionado(s)? Os lançamentos de receita correspondentes também serão removidos.',async()=>{
     pagas.forEach(removerLancamentoDaMensalidade);
-    salvarDB();
+    if(!await salvarDB())return;
     renderMens();
     alert(pagas.length+' pagamento(s) estornado(s) com sucesso.');
   });
 }
 
 function origemDoLancamento(id){
+  const integrado=db.lancamentos.find(l=>l.id===id&&l._integrado);
+  if(integrado)return{tipo:'conciliação bancária',registro:integrado};
+  const devedor=db.devedores.find(d=>d.lancamentoPagamentoId===id);
+  if(devedor)return{tipo:'devedores',registro:devedor};
   const mensalidade=db.mensalidades.find(m=>m.lancamentoId===id);
   if(mensalidade)return{tipo:'mensalidade',registro:mensalidade};
   const cantina=db.cantina.find(c=>c.lancamentoId===id);
@@ -2504,7 +2511,7 @@ function editarMassaLanc(){if(!exigirPermissao('lancamentos_admin','editar lanç
     '<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="confirmarEditMassaLanc()">&#10003; Aplicar alterações</button>'
   );
 }
-function confirmarEditMassaLanc(){if(!exigirPermissao('lancamentos_admin','editar lançamentos em massa'))return;
+async function confirmarEditMassaLanc(){if(!exigirPermissao('lancamentos_admin','editar lançamentos em massa'))return;
   const categoria=document.getElementById('massaLancCat').value;
   const forma=document.getElementById('massaLancForma').value;
   if(!categoria&&!forma){alert('Escolha pelo menos uma alteração.');return;}
@@ -2517,16 +2524,16 @@ function confirmarEditMassaLanc(){if(!exigirPermissao('lancamentos_admin','edita
     if(forma)l.formaPagamento=forma;
     alterados++;
   });
-  salvarDB();closeModal();renderLanc();
+  if(!await salvarDB())return;closeModal();renderLanc();
   alert(alterados+' lançamento(s) atualizado(s).');
 }
 function excluirMassaLanc(){if(!exigirPermissao('lancamentos_admin','excluir lançamentos em massa'))return;
   const ids=[...document.querySelectorAll('.cb-lanc:checked')].map(c=>c.dataset.id).filter(id=>id&&!origemDoLancamento(id));
   if(!ids.length){alert('Selecione pelo menos um lançamento manual.');return;}
-  confirmar('Excluir permanentemente '+ids.length+' lançamento(s) manual(is)?',()=>{
+  confirmar('Excluir permanentemente '+ids.length+' lançamento(s) manual(is)?',async()=>{
     const conjunto=new Set(ids);
     db.lancamentos=db.lancamentos.filter(l=>!conjunto.has(l.id));
-    salvarDB();renderLanc();
+    if(!await salvarDB())return;renderLanc();
     alert(ids.length+' lançamento(s) excluído(s).');
   });
 }
@@ -2562,7 +2569,7 @@ function abrirNovoLanc(tipo){if(!exigirPermissao('lancamentos_operar','criar lan
     '<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="salvarLanc()">Salvar</button>'
   );
 }
-function salvarLanc(editId){if(!exigirPermissao('lancamentos_operar','salvar lançamentos'))return;
+async function salvarLanc(editId){if(!exigirPermissao('lancamentos_operar','salvar lançamentos'))return;
   const tipo=document.getElementById('lTipo').value;
   const data=document.getElementById('lData').value;
   const desc=document.getElementById('lDesc').value.trim();
@@ -2580,7 +2587,7 @@ function salvarLanc(editId){if(!exigirPermissao('lancamentos_operar','salvar lan
     // MODO CRIACAO: insere novo registro
     db.lancamentos.push({id:uid(),data,tipo,categoria:cat,descricao:desc,valor,formaPagamento:forma,status:'confirmado'});
   }
-  salvarDB();
+  if(!await salvarDB())return;
   closeModal();
   // re-renderiza a aba atual para refletir alteracoes nos totais
   const pages={dashboard:pgDashboard,lancamentos:pgLancamentos,mensalidades:pgMensalidades,cantina:pgCantina,devedores:pgDevedores,rifas:pgRifas};
@@ -2623,9 +2630,9 @@ function excluirLanc(id){if(!exigirPermissao('lancamentos_admin','excluir lança
     alert('Este lançamento foi gerado por '+origem.tipo+' e deve ser excluído ou estornado na área de origem.');
     return;
   }
-  confirmar('Excluir este lançamento?',()=>{
+  confirmar('Excluir este lançamento?',async()=>{
     db.lancamentos=db.lancamentos.filter(l=>l.id!==id);
-    salvarDB();renderLanc();
+    if(!await salvarDB())return;renderLanc();
   });
 }
 
@@ -2703,13 +2710,13 @@ function alterarStatusMassaTrabs(ativo){if(!exigirPermissao('trabalhadores_geren
   const ids=[...document.querySelectorAll('.cb-trab:checked')].map(c=>c.dataset.id);
   if(!ids.length){alert('Selecione pelo menos um trabalhador.');return;}
   const acao=ativo?'ativar':'inativar';
-  confirmar((ativo?'Ativar ':'Inativar ')+ids.length+' trabalhador(es) selecionado(s)?',()=>{
+  confirmar((ativo?'Ativar ':'Inativar ')+ids.length+' trabalhador(es) selecionado(s)?',async()=>{
     let alterados=0;
     ids.forEach(id=>{
       const t=db.trabalhadores.find(x=>x.id===id);
       if(t&&t.ativo!==ativo){t.ativo=ativo;alterados++;}
     });
-    salvarDB();renderTrabs();
+    if(!await salvarDB())return;renderTrabs();
     alert(alterados+' trabalhador(es) '+(ativo?'ativado(s)':'inativado(s)')+'.');
   });
 }
@@ -2721,7 +2728,7 @@ function editMassaTrabs(){if(!exigirPermissao('trabalhadores_gerenciar','editar 
     'Editar em massa \u2014 '+ids.length+' trabalhador(es)',
     '<div class="alert alert-amarelo" style="margin-bottom:16px;">&#9998; Preencha apenas os campos que deseja alterar. Campos em branco não serão modificados.</div>'+
     '<div class="form-group">'+
-      '<label class="form-label">Novo valor de mensalidade (R$) <span class="text-muted">(deixe vazio para não alterar)</span></label>'+
+      '<label class="form-label">Mensalidade das próximas cobranças (R$) <span class="text-muted">(deixe vazio para não alterar)</span></label>'+
       '<input type="number" class="form-control" id="massaValor" min="0" step="0.01" placeholder="Ex: 60,00">'+
     '</div>'+
     '<div class="form-group">'+
@@ -2744,7 +2751,7 @@ function editMassaTrabs(){if(!exigirPermissao('trabalhadores_gerenciar','editar 
     }
   },50);
 }
-function confirmarEditMassa(ids){if(!exigirPermissao('trabalhadores_gerenciar','editar trabalhadores em massa'))return;
+async function confirmarEditMassa(ids){if(!exigirPermissao('trabalhadores_gerenciar','editar trabalhadores em massa'))return;
   const novoValorStr=document.getElementById('massaValor').value.trim();
   const novoStatus=document.getElementById('massaStatus').value;
   const novoValor=novoValorStr!==''?parseFloat(novoValorStr):null;
@@ -2755,13 +2762,7 @@ function confirmarEditMassa(ids){if(!exigirPermissao('trabalhadores_gerenciar','
     const t=db.trabalhadores.find(x=>x.id===id);
     if(!t)return;
     if(novoValor!==null){
-      const valorAntigo=t.valorMensalidade;
       t.valorMensalidade=novoValor;
-      if(valorAntigo!==novoValor){
-        db.mensalidades.forEach(m=>{
-          if(m.trabalhadorId===t.id&&m.status==='pendente'){m.valor=novoValor;}
-        });
-      }
     }
     if(novoStatus!==''){
       // aplica status sem retroatividade — apenas o campo ativo do trabalhador
@@ -2769,7 +2770,7 @@ function confirmarEditMassa(ids){if(!exigirPermissao('trabalhadores_gerenciar','
     }
     alterados++;
   });
-  salvarDB();
+  if(!await salvarDB())return;
   closeModal();
   renderTrabs();
   alert(alterados+' trabalhador(es) atualizados com sucesso.');
@@ -2797,7 +2798,7 @@ function formTrab(t){
     '</div>'+
     '<div class="form-row">'+
       '<div class="form-group"><label class="form-label">Telefone</label><input type="tel" class="form-control" id="tTel" value="'+escapeAttr(t.telefone||'')+'" placeholder="(11) 99999-9999"></div>'+
-      '<div class="form-group"><label class="form-label">Mensalidade (R$)</label><input type="number" class="form-control" id="tValor" value="'+(t.valorMensalidade||50)+'" min="0" step="0.01"></div>'+
+      '<div class="form-group"><label class="form-label">Mensalidade futura (R$)</label><input type="number" class="form-control" id="tValor" value="'+(t.valorMensalidade??65)+'" min="0" step="0.01"></div>'+
     '</div>'+
     '<div class="form-row">'+
       '<div class="form-group"><label class="form-label">Data de ingresso</label><input type="date" class="form-control" id="tData" value="'+(t.dataIngresso||hoje())+'"></div>'+
@@ -2823,7 +2824,7 @@ function alternarCampoIsencaoTrab(){
 
 function novoTrab(){if(!exigirPermissao('trabalhadores_gerenciar','cadastrar trabalhadores'))return;openModal('Novo trabalhador',formTrab({}),'<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="salvarTrab()">Salvar</button>');}
 function editTrab(id){if(!exigirPermissao('trabalhadores_gerenciar','editar trabalhadores'))return;const t=db.trabalhadores.find(x=>x.id===id);if(!t)return;openModal('Editar trabalhador',formTrab(t),'<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="salvarTrab(\''+id+'\')">Salvar</button>');}
-function salvarTrab(id){if(!exigirPermissao('trabalhadores_gerenciar','alterar trabalhadores'))return;
+async function salvarTrab(id){if(!exigirPermissao('trabalhadores_gerenciar','alterar trabalhadores'))return;
   const nome=document.getElementById('tNome').value.trim();
   if(!nome){alert('Informe o nome.');return;}
 
@@ -2842,7 +2843,7 @@ function salvarTrab(id){if(!exigirPermissao('trabalhadores_gerenciar','alterar t
     nome,
     apelido:document.getElementById('tApelido').value.trim(),
     telefone:document.getElementById('tTel').value.trim(),
-    valorMensalidade:isNaN(valorMensalidade)?50:valorMensalidade,
+    valorMensalidade:isNaN(valorMensalidade)?65:valorMensalidade,
     dataIngresso:document.getElementById('tData').value,
     ativo:document.getElementById('tAtivo').checked
   };
@@ -2856,7 +2857,7 @@ function salvarTrab(id){if(!exigirPermissao('trabalhadores_gerenciar','alterar t
   if(id){
     trabalhador=db.trabalhadores.find(x=>x.id===id);
     if(!trabalhador){alert('Trabalhador não encontrado.');return;}
-    const valorAntigo=trabalhador.valorMensalidade;
+
     let historico=obterIsencoesMensalidade(trabalhador).map(i=>({...i}));
     const abertaIndex=historico.findIndex(i=>!i.fim);
 
@@ -2884,12 +2885,7 @@ function salvarTrab(id){if(!exigirPermissao('trabalhadores_gerenciar','alterar t
     trabalhador.competenciaIsencao=abertaAtual?abertaAtual.inicio:null;
     trabalhador.tagIsencao=abertaAtual?abertaAtual.tag:'';
 
-    if(valorAntigo!==trabalhador.valorMensalidade){
-      db.mensalidades.forEach(m=>{
-        if(m.trabalhadorId===trabalhador.id&&m.status==='pendente')m.valor=trabalhador.valorMensalidade;
-      });
-    }
-
+    // Valores emitidos ficam congelados, inclusive nas baixas parciais.
     // Remove somente cobranças ainda não pagas que estejam dentro de algum intervalo isento.
     const removiveis=db.mensalidades.filter(m=>
       m.trabalhadorId===trabalhador.id&&
@@ -2916,12 +2912,11 @@ function salvarTrab(id){if(!exigirPermissao('trabalhadores_gerenciar','alterar t
       if(!mensalidadeAtual){
         db.mensalidades.push({
           id:uid(),trabalhadorId:trabalhador.id,mes:filtroMes,ano:filtroAno,
-          valor:trabalhador.valorMensalidade||50,status:'pendente',dataPagamento:null,obs:''
+          valor:trabalhador.valorMensalidade??65,status:'pendente',dataPagamento:null,obs:''
         });
         cobrancaAtualCriada=true;
       }else if(mensalidadeAtual.status==='isento'){
         mensalidadeAtual.status='pendente';
-        mensalidadeAtual.valor=trabalhador.valorMensalidade||50;
         mensalidadeAtual.dataPagamento=null;
         mensalidadeAtual.lancamentoId=null;
         cobrancaAtualCriada=true;
@@ -2948,12 +2943,12 @@ function salvarTrab(id){if(!exigirPermissao('trabalhadores_gerenciar','alterar t
       if(!jaExiste){
         const elegivel=trabElegivelParaCobranca(trabalhador,mes,ano);
         const statusInicial=elegivel?'pendente':'isento';
-        db.mensalidades.push({id:uid(),trabalhadorId:trabalhador.id,mes,ano,valor:trabalhador.valorMensalidade||50,status:statusInicial,dataPagamento:null,obs:''});
+        db.mensalidades.push({id:uid(),trabalhadorId:trabalhador.id,mes,ano,valor:trabalhador.valorMensalidade??65,status:statusInicial,dataPagamento:null,obs:''});
       }
     }
   }
 
-  salvarDB();
+  if(!await salvarDB())return;
   closeModal();
   paginaAtual='trabalhadores';
   pgTrabalhadores();
@@ -2973,7 +2968,7 @@ function delTrab(id){if(!exigirPermissao('trabalhadores_gerenciar','excluir trab
     alert('Este trabalhador possui histórico de mensalidades e não pode ser excluído. Marque-o como inativo para preservar os relatórios.');
     return;
   }
-  confirmar('Excluir este trabalhador?',()=>{db.trabalhadores=db.trabalhadores.filter(t=>t.id!==id);salvarDB();renderTrabs();});
+  confirmar('Excluir este trabalhador?',async()=>{db.trabalhadores=db.trabalhadores.filter(t=>t.id!==id);if(!await salvarDB())return;renderTrabs();});
 }
 
 // CANTINA
@@ -2990,8 +2985,8 @@ function devedorGeradoPelaCantina(d){
 }
 function resumoFinanceiroCantina(c){
   const dividas=devedoresDaCantina(c.id);
-  const pagos=dividas.filter(d=>d.status==='pago').reduce((s,d)=>s+(Number(d.valor)||0),0);
-  const pendente=dividas.filter(d=>d.status!=='pago').reduce((s,d)=>s+(Number(d.valor)||0),0);
+  const pagos=dividas.reduce((s,d)=>s+jaRecebido(d),0);
+  const pendente=dividas.reduce((s,d)=>s+emAberto(d),0);
   const recebidoInicial=Number(c.valorRecebidoInicial??c.valor)||0;
   const aReceberInicial=Number(c.valorAReceberInicial)||0;
   const totalVenda=Number(c.totalVenda)||(recebidoInicial+aReceberInicial);
@@ -3055,13 +3050,13 @@ function excluirMassaCantina(){if(!exigirPermissao('cantina_admin','excluir movi
   if(!ids.length){alert('Selecione pelo menos um movimento da cantina.');return;}
   const comPagos=ids.filter(id=>devedoresDaCantina(id).some(d=>d.status==='pago'));
   if(comPagos.length){alert('Há cantina(s) selecionada(s) com dívidas já pagas. Por segurança, esses registros não podem ser excluídos em massa.');return;}
-  confirmar('Excluir '+ids.length+' movimento(s) da cantina? Lançamentos vinculados e dívidas ainda pendentes também serão removidos.',()=>{
+  confirmar('Excluir '+ids.length+' movimento(s) da cantina? Lançamentos vinculados e dívidas ainda pendentes também serão removidos.',async()=>{
     const conjunto=new Set(ids);
     const lancamentos=new Set(db.cantina.filter(c=>conjunto.has(c.id)&&c.lancamentoId).map(c=>c.lancamentoId));
     db.cantina=db.cantina.filter(c=>!conjunto.has(c.id));
     db.devedores=db.devedores.filter(d=>!conjunto.has(String(d.cantinaId||'')));
     db.lancamentos=db.lancamentos.filter(l=>!lancamentos.has(l.id));
-    salvarDB();renderCantina();
+    if(!await salvarDB())return;renderCantina();
     notificar('success','Movimentos excluídos',ids.length+' movimento(s) da cantina foram removidos.');
   });
 }
@@ -3130,7 +3125,7 @@ function abrirModalCantina(c=null){
   setTimeout(()=>{alternarCamposCantina();atualizarResumoDevedoresCantina();if(temPagos){document.querySelectorAll('#cDevedoresBloco input,#cDevedoresBloco button').forEach(el=>el.disabled=true);}},0);
 }
 function novaCantina(){if(!exigirPermissao('cantina_operar','criar movimentos da cantina'))return;abrirModalCantina(null);}
-function salvarCantina(editId){if(!exigirPermissao('cantina_operar','salvar movimentos da cantina'))return;
+async function salvarCantina(editId){if(!exigirPermissao('cantina_operar','salvar movimentos da cantina'))return;
   const existente=editId?db.cantina.find(c=>c.id===editId):null;
   const vinculados=existente?devedoresDaCantina(editId):[];
   const temPagos=vinculados.some(d=>d.status==='pago');
@@ -3170,7 +3165,7 @@ function salvarCantina(editId){if(!exigirPermissao('cantina_operar','salvar movi
     db.cantina.push({id:cantinaId,tipo,data,descricao:desc,valor:valorFinanceiro,valorRecebidoInicial:tipo==='entrada'?valorFinanceiro:0,valorAReceberInicial:tipo==='entrada'?aReceber:0,totalVenda:tipo==='entrada'?valorFinanceiro+aReceber:valorFinanceiro,formaPagamento:forma,lancamentoId});
     detalhesAutomaticos.forEach(d=>db.devedores.push({id:uid(),nome:d.nome,origem:'Cantina',origemRegistro:'cantina_automatica',descricaoOrigem:desc,cantinaId,valor:d.valor,status:'pendente',dataDivida:data,dataPagamento:null,formaPagamento:null,lancamentoPagamentoId:null}));
   }
-  salvarDB();closeModal();renderCantina();
+  if(!await salvarDB())return;closeModal();renderCantina();
   notificar('success','Cantina salva',aReceber>0?'Movimento salvo e '+detalhesAutomaticos.length+' dívida(s) da Cantina vinculada(s).':'Movimento salvo com sucesso.');
 }
 function editarCantina(id){if(!exigirPermissao('cantina_operar','editar movimentos da cantina'))return;const c=db.cantina.find(x=>x.id===id);if(c)abrirModalCantina(c);}
@@ -3183,12 +3178,12 @@ function abrirDevedoresCantina(cantinaId){
 function delCantina(id){if(!exigirPermissao('cantina_admin','excluir movimentos da cantina'))return;
   const dividas=devedoresDaCantina(id);
   if(dividas.some(d=>d.status==='pago')){alert('Esta cantina possui pagamento de devedor já registrado. Por segurança financeira, ela não pode ser excluída.');return;}
-  confirmar('Excluir este movimento?'+(dividas.length?' As '+dividas.length+' dívida(s) pendente(s) vinculada(s) também serão removidas.':''),()=>{
+  confirmar('Excluir este movimento?'+(dividas.length?' As '+dividas.length+' dívida(s) pendente(s) vinculada(s) também serão removidas.':''),async()=>{
     const item=db.cantina.find(c=>c.id===id);
     if(item&&item.lancamentoId)db.lancamentos=db.lancamentos.filter(l=>l.id!==item.lancamentoId);
     db.devedores=db.devedores.filter(d=>String(d.cantinaId||'')!==String(id));
     db.cantina=db.cantina.filter(c=>c.id!==id);
-    salvarDB();renderCantina();
+    if(!await salvarDB())return;renderCantina();
   });
 }
 
@@ -3220,6 +3215,7 @@ function toggleGrupoCantinaDevedor(id){
   const btn=el.querySelector('.debt-group-head');if(btn)btn.setAttribute('aria-expanded',aberto?'true':'false');
 }
 function htmlAcaoPagamentoDevedor(d){
+  if(d._integrado)return d._restante?'Parcial · faltam '+fmt(d._restante):'Vínculo bancário';
   if(!temPermissao('cantina_operar'))return'';
   return d.status==='pago'
     ?'<button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();desfazerPagamentoDevedor(\''+escapeAttr(d.id)+'\')">↶ Desfazer</button>'
@@ -3231,8 +3227,10 @@ function renderDevedores(){
   const todos=[...(db.devedores||[])].sort((a,b)=>String(b.dataDivida||'').localeCompare(String(a.dataDivida||'')));
   const periodo=todos.filter(d=>periodoNumeroDevedor(d.dataDivida)===periodoAtual);
   const pendentes=periodo.filter(d=>d.status!=='pago');
-  const recebidosMes=todos.filter(d=>d.status==='pago'&&dataISOValida(d.dataPagamento)&&periodoNumeroDevedor(d.dataPagamento)===periodoAtual);
-  const totalPendente=pendentes.reduce((s,d)=>s+(Number(d.valor)||0),0);
+  const quitadosMes=todos.filter(d=>d.status==='pago'&&dataISOValida(d.dataPagamento)&&periodoNumeroDevedor(d.dataPagamento)===periodoAtual);
+  const recebidosMes=quitadosMes.filter(d=>!d._recebido)
+    .concat(db.lancamentos.filter(l=>l._virtual&&l.devedorId&&periodoNumeroDevedor(l.data)===periodoAtual));
+  const totalPendente=pendentes.reduce((s,d)=>s+emAberto(d),0);
   const totalRecebido=recebidosMes.reduce((s,d)=>s+(Number(d.valor)||0),0);
 
   // Pendências antigas permanecem no mês de origem e geram apenas um aviso nos meses posteriores.
@@ -3240,7 +3238,7 @@ function renderDevedores(){
   const porMesAnterior=new Map();
   anterioresPendentes.forEach(d=>{
     const [a,m]=d.dataDivida.split('-').map(Number);const chave=a+'-'+m;
-    const atual=porMesAnterior.get(chave)||{ano:a,mes:m,qtd:0,total:0};atual.qtd++;atual.total+=Number(d.valor)||0;porMesAnterior.set(chave,atual);
+    const atual=porMesAnterior.get(chave)||{ano:a,mes:m,qtd:0,total:0};atual.qtd++;atual.total+=emAberto(d);porMesAnterior.set(chave,atual);
   });
   const alertasAnteriores=[...porMesAnterior.values()].sort((a,b)=>(b.ano*12+b.mes)-(a.ano*12+a.mes));
   const avisoAnteriores=alertasAnteriores.length?'<div class="alert alert-amarelo debt-past-alert"><div style="width:100%;"><strong>⚠ Existem pendências de meses anteriores.</strong><div class="text-sm" style="margin-top:4px;">Volte ao mês de origem para registrar o pagamento. A data real do recebimento ficará registrada no próprio devedor.</div><div class="debt-past-list">'+alertasAnteriores.map(x=>'<div class="debt-past-item"><div class="debt-past-item-main"><div class="debt-past-item-title">'+mesNome(x.mes)+'/'+x.ano+'</div><div class="debt-past-item-meta">'+x.qtd+' pessoa(s) pendente(s) · '+fmt(x.total)+' a receber</div></div><button class="btn btn-sm btn-outline" onclick="irParaPeriodoDevedor('+x.mes+','+x.ano+')">Ir para o mês</button></div>').join('')+'</div></div></div>':'';
@@ -3257,7 +3255,7 @@ function renderDevedores(){
     const c=db.cantina.find(x=>String(x.id)===cantinaId)||{};
     const data=c.data||itens[0]?.dataDivida||'';
     const pend=itens.filter(d=>d.status!=='pago');
-    const totalPend=pend.reduce((s,d)=>s+(Number(d.valor)||0),0);
+    const totalPend=pend.reduce((s,d)=>s+emAberto(d),0);
     const pagos=itens.length-pend.length;
     const detalhes=itens.map(d=>'<div class="debt-person-row"><div class="debt-person-main"><div class="debt-person-name">'+(d.status==='pago'?'✓ ':'○ ')+escapeHTML(d.nome||'Sem nome')+' — '+fmt(d.valor)+'</div><div class="debt-person-meta">'+(d.status==='pago'?'Pago em '+fmtData(d.dataPagamento)+' via '+escapeHTML(d.formaPagamento||'-'):'Pagamento pendente')+resumoAutoriaDevedor(d)+'</div></div><div class="debt-person-actions">'+htmlAcaoPagamentoDevedor(d)+'</div></div>').join('');
     const titulo='Cantina '+fmtData(data);
@@ -3275,7 +3273,7 @@ function renderDevedores(){
   }).join(''):'<tr><td colspan="6"><div class="empty"><p>Nenhum devedor avulso registrado neste mês.</p></div></td></tr>';
 
   const corpoCantina=gruposHTML||'<div class="report-empty">Nenhuma Cantina com devedores registrada neste mês.</div>';
-  document.getElementById('pageContent').innerHTML='<div class="page">'+avisoAnteriores+'<div class="grid-4 mb-6"><div class="metric"><div class="metric-label">A receber</div><div class="metric-value '+(totalPendente>0?'negativo':'neutro')+'">'+fmt(totalPendente)+'</div><div class="metric-sub">Pendências originadas em '+mesNome(mes)+'/'+ano+'</div></div><div class="metric"><div class="metric-label">Recebido no mês</div><div class="metric-value positivo">'+fmt(totalRecebido)+'</div><div class="metric-sub">Pagamentos efetivamente registrados</div></div><div class="metric"><div class="metric-label">Pendentes</div><div class="metric-value neutro">'+pendentes.length+'</div><div class="metric-sub">Pessoa(s) aguardando pagamento</div></div><div class="metric"><div class="metric-label">Quitados no mês</div><div class="metric-value positivo">'+recebidosMes.length+'</div><div class="metric-sub">Pagamento realizado em '+mesNome(mes)+'/'+ano+'</div></div></div><div class="card mb-6"><div class="section-header"><div><div class="section-title">Devedores de Cantina — '+mesNome(mes)+'/'+ano+'</div><div class="text-muted" style="margin-top:4px;">Agrupados pela Cantina de origem. Clique em uma Cantina para visualizar e receber os devedores.</div></div></div><div class="debt-group-list">'+corpoCantina+'</div></div><div class="card"><div class="section-header"><div><div class="section-title">Devedores avulsos — '+mesNome(mes)+'/'+ano+'</div><div class="text-muted" style="margin-top:4px;">Cadastros avulsos permanecem com edição, exclusão, histórico e pagamento individuais.</div></div></div><div class="table-wrap"><table><thead><tr><th>Pessoa</th><th>Origem</th><th>Data</th><th>Valor</th><th>Status</th><th>Ações</th></tr></thead><tbody>'+linhasAvulsos+'</tbody></table></div></div></div>';
+  document.getElementById('pageContent').innerHTML='<div class="page">'+avisoAnteriores+'<div class="grid-4 mb-6"><div class="metric"><div class="metric-label">A receber</div><div class="metric-value '+(totalPendente>0?'negativo':'neutro')+'">'+fmt(totalPendente)+'</div><div class="metric-sub">Pendências originadas em '+mesNome(mes)+'/'+ano+'</div></div><div class="metric"><div class="metric-label">Recebido no mês</div><div class="metric-value positivo">'+fmt(totalRecebido)+'</div><div class="metric-sub">Pagamentos efetivamente registrados</div></div><div class="metric"><div class="metric-label">Pendentes</div><div class="metric-value neutro">'+pendentes.length+'</div><div class="metric-sub">Pessoa(s) aguardando pagamento</div></div><div class="metric"><div class="metric-label">Quitados no mês</div><div class="metric-value positivo">'+quitadosMes.length+'</div><div class="metric-sub">Pagamento realizado em '+mesNome(mes)+'/'+ano+'</div></div></div><div class="card mb-6"><div class="section-header"><div><div class="section-title">Devedores de Cantina — '+mesNome(mes)+'/'+ano+'</div><div class="text-muted" style="margin-top:4px;">Agrupados pela Cantina de origem. Clique em uma Cantina para visualizar e receber os devedores.</div></div></div><div class="debt-group-list">'+corpoCantina+'</div></div><div class="card"><div class="section-header"><div><div class="section-title">Devedores avulsos — '+mesNome(mes)+'/'+ano+'</div><div class="text-muted" style="margin-top:4px;">Cadastros avulsos permanecem com edição, exclusão, histórico e pagamento individuais.</div></div></div><div class="table-wrap"><table><thead><tr><th>Pessoa</th><th>Origem</th><th>Data</th><th>Valor</th><th>Status</th><th>Ações</th></tr></thead><tbody>'+linhasAvulsos+'</tbody></table></div></div></div>';
 }
 function formularioDevedorHTML(d=null){
   const cantinas=[...db.cantina].filter(c=>c.tipo==='entrada').sort((a,b)=>String(b.data).localeCompare(String(a.data)));
@@ -3301,13 +3299,13 @@ function ajustarCantinaPorDividaAvulsa(cantinaId,diferenca){
   c.valorAReceberInicial=Math.max(0,(Number(c.valorAReceberInicial)||0)+diferenca);
   c.totalVenda=recebidoInicial+c.valorAReceberInicial;
 }
-function salvarDevedorAvulso(){if(!exigirPermissao('cantina_operar','cadastrar devedores'))return;
+async function salvarDevedorAvulso(){if(!exigirPermissao('cantina_operar','cadastrar devedores'))return;
   const dados=dadosFormularioDevedor();if(!dados)return;
   const c=dados.cantinaId?db.cantina.find(x=>String(x.id)===String(dados.cantinaId)):null;
   const id=uid();
   db.devedores.push({id,nome:dados.nome,origem:dados.origem,origemRegistro:'avulso',descricaoOrigem:dados.descricao||(c?.descricao||dados.origem),cantinaId:dados.cantinaId,valor:dados.valor,status:'pendente',dataDivida:dados.data,dataPagamento:null,formaPagamento:null,lancamentoPagamentoId:null});
   if(c)ajustarCantinaPorDividaAvulsa(c.id,dados.valor);
-  salvarDB();closeModal();renderDevedores();notificar('success','Devedor cadastrado','A dívida foi registrada sem alterar o saldo financeiro.'+(c?' A cantina vinculada também foi atualizada.':''));
+  if(!await salvarDB())return;closeModal();renderDevedores();notificar('success','Devedor cadastrado','A dívida foi registrada sem alterar o saldo financeiro.'+(c?' A cantina vinculada também foi atualizada.':''));
 }
 function editarDevedor(id){if(!exigirPermissao('cantina_operar','editar devedores'))return;
   const d=db.devedores.find(x=>String(x.id)===String(id));if(!d)return;
@@ -3326,14 +3324,14 @@ function abrirCantinaDoDevedor(id){
   const d=db.devedores.find(x=>String(x.id)===String(id));if(!d?.cantinaId)return;
   const cantinaId=d.cantinaId;closeModal();navigate('cantina');setTimeout(()=>editarCantina(cantinaId),0);
 }
-function salvarEdicaoDevedor(id){if(!exigirPermissao('cantina_operar','editar devedores'))return;
+async function salvarEdicaoDevedor(id){if(!exigirPermissao('cantina_operar','editar devedores'))return;
   const d=db.devedores.find(x=>String(x.id)===String(id));if(!d||devedorGeradoPelaCantina(d)||d.status==='pago')return;
   const dados=dadosFormularioDevedor();if(!dados)return;
   if(d.cantinaId)ajustarCantinaPorDividaAvulsa(d.cantinaId,-(Number(d.valor)||0));
   if(dados.cantinaId)ajustarCantinaPorDividaAvulsa(dados.cantinaId,dados.valor);
   const c=dados.cantinaId?db.cantina.find(x=>String(x.id)===String(dados.cantinaId)):null;
   Object.assign(d,{nome:dados.nome,origem:dados.origem,origemRegistro:'avulso',descricaoOrigem:dados.descricao||(c?.descricao||dados.origem),cantinaId:dados.cantinaId,valor:dados.valor,dataDivida:dados.data});
-  salvarDB();closeModal();renderDevedores();notificar('success','Devedor atualizado','As alterações foram salvas e registradas no histórico.');
+  if(!await salvarDB())return;closeModal();renderDevedores();notificar('success','Devedor atualizado','As alterações foram salvas e registradas no histórico.');
 }
 function excluirDevedor(id){if(!exigirPermissao('cantina_operar','excluir devedores'))return;
   const d=db.devedores.find(x=>String(x.id)===String(id));if(!d)return;
@@ -3344,39 +3342,42 @@ function excluirDevedor(id){if(!exigirPermissao('cantina_operar','excluir devedo
     openModal('Não é possível excluir','<div class="alert alert-amarelo" style="margin:0;">Esta dívida possui um pagamento registrado. Use <strong>Desfazer pagamento</strong> primeiro; depois a exclusão ficará disponível.</div>','<button class="btn btn-primary" onclick="closeModal()">Entendi</button>');
     return;
   }
-  confirmar('Excluir a dívida de '+(d.nome||'este devedor')+' no valor de '+fmt(d.valor)+'? Esta ação ficará registrada no histórico.',()=>{
+  confirmar('Excluir a dívida de '+(d.nome||'este devedor')+' no valor de '+fmt(d.valor)+'? Esta ação ficará registrada no histórico.',async()=>{
     if(d.cantinaId)ajustarCantinaPorDividaAvulsa(d.cantinaId,-(Number(d.valor)||0));
     db.devedores=db.devedores.filter(x=>String(x.id)!==String(id));
-    salvarDB();renderDevedores();notificar('success','Devedor excluído','O cadastro avulso foi removido e a ação foi registrada no histórico.');
+    if(!await salvarDB())return;renderDevedores();notificar('success','Devedor excluído','O cadastro avulso foi removido e a ação foi registrada no histórico.');
   });
 }
 function abrirPagamentoDevedor(id){if(!exigirPermissao('cantina_operar','registrar pagamentos de devedores'))return;
+  if(db.devedores.find(d=>d.id===id)?._integrado)return alert('Revise o vínculo bancário.');
   const d=db.devedores.find(x=>String(x.id)===String(id));if(!d||d.status==='pago')return;
   const formas=['Dinheiro','PIX','Transferência','Cartão','Boleto','Cheque','Outro'];
   openModal('Registrar pagamento','<div class="alert alert-verde"><strong>'+escapeHTML(d.nome)+'</strong> vai quitar <strong>'+fmt(d.valor)+'</strong>. Este valor passará a entrar no fluxo de caixa somente após a confirmação.</div><div class="form-row"><div class="form-group"><label class="form-label">Data do pagamento</label><input type="date" class="form-control" id="dPagData" value="'+hoje()+'"></div><div class="form-group"><label class="form-label">Forma de pagamento</label><select class="form-control" id="dPagForma">'+formas.map(f=>'<option value="'+escapeAttr(f)+'">'+escapeHTML(rotuloPagamento(f))+'</option>').join('')+'</select></div></div>','<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="confirmarPagamentoDevedor(\''+d.id+'\')">✓ Confirmar pagamento</button>');
 }
-function confirmarPagamentoDevedor(id){if(!exigirPermissao('cantina_operar','registrar pagamentos de devedores'))return;
+async function confirmarPagamentoDevedor(id){if(!exigirPermissao('cantina_operar','registrar pagamentos de devedores'))return;
+  if(db.devedores.find(d=>d.id===id)?._integrado)return alert('Revise o vínculo bancário.');
   const d=db.devedores.find(x=>String(x.id)===String(id));if(!d||d.status==='pago'){alert('Esta dívida já foi paga ou não foi encontrada.');return;}
   const data=document.getElementById('dPagData').value,forma=document.getElementById('dPagForma').value;if(!data||!forma){alert('Informe data e forma de pagamento.');return;}
   const c=d.cantinaId?db.cantina.find(x=>String(x.id)===String(d.cantinaId)):null;
   const lancId=uid();
   db.lancamentos.push({id:lancId,data,tipo:'receita',categoria:d.origem==='Cantina'?'Cantina':'Outros',descricao:'Pagamento de dívida - '+d.nome+(c?' | '+c.descricao:(d.descricaoOrigem?' | '+d.descricaoOrigem:'')),valor:Number(d.valor)||0,formaPagamento:forma,status:'confirmado',devedorId:d.id,cantinaId:d.cantinaId||null});
   Object.assign(d,{status:'pago',dataPagamento:data,formaPagamento:forma,lancamentoPagamentoId:lancId,pagoEm:Date.now()});
-  salvarDB();closeModal();
+  if(!await salvarDB())return;closeModal();
   if(paginaAtual==='cantina')renderCantina();else renderDevedores();
   notificar('success','Pagamento registrado',(d.nome||'Devedor')+' quitou '+fmt(d.valor)+'. O valor agora entrou no fluxo de caixa.');
 }
 function desfazerPagamentoDevedor(id){if(!exigirPermissao('cantina_operar','desfazer pagamentos de devedores'))return;
+  if(db.devedores.find(d=>d.id===id)?._integrado)return alert('Revise o vínculo bancário.');
   const d=db.devedores.find(x=>String(x.id)===String(id));if(!d||d.status!=='pago'){alert('Esta dívida não possui pagamento para desfazer.');return;}
   const lanc=db.lancamentos.find(l=>String(l.id)===String(d.lancamentoPagamentoId||''))||db.lancamentos.find(l=>String(l.devedorId||'')===String(d.id)&&l.tipo==='receita');
   if(!lanc){
     openModal('Não foi possível desfazer com segurança','<div class="alert alert-vermelho" style="margin:0;">O lançamento financeiro vinculado a este pagamento não foi encontrado. Para evitar deixar o caixa incorreto, o sistema não alterou a dívida.</div>','<button class="btn btn-primary" onclick="closeModal()">Fechar</button>');
     return;
   }
-  confirmar('Desfazer o pagamento de '+(d.nome||'este devedor')+' no valor de '+fmt(d.valor)+'? O lançamento de receita correspondente será removido e a dívida voltará a ficar pendente.',()=>{
+  confirmar('Desfazer o pagamento de '+(d.nome||'este devedor')+' no valor de '+fmt(d.valor)+'? O lançamento de receita correspondente será removido e a dívida voltará a ficar pendente.',async()=>{
     db.lancamentos=db.lancamentos.filter(l=>String(l.id)!==String(lanc.id));
     Object.assign(d,{status:'pendente',dataPagamento:null,formaPagamento:null,lancamentoPagamentoId:null,pagoEm:null});
-    salvarDB();renderDevedores();
+    if(!await salvarDB())return;renderDevedores();
     notificar('success','Pagamento desfeito','A dívida voltou para Pendente e a receita correspondente foi retirada do fluxo de caixa.');
   });
 }
@@ -3419,7 +3420,7 @@ function novaRifa(){if(!exigirPermissao('rifas_operar','criar rifas e eventos'))
   const dataDefault=(filtroMes===agora.getMonth()+1&&filtroAno===agora.getFullYear())?hoje():String(filtroAno)+'-'+String(filtroMes).padStart(2,'0')+'-01';
   openModal('Nova rifa / evento','<div class="form-group"><label class="form-label">Nome</label><input type="text" class="form-control" id="rNome" placeholder="Ex: Rifa junina..."></div><div class="form-row"><div class="form-group"><label class="form-label">Tipo</label><select class="form-control" id="rTipo"><option>Rifa</option><option>Evento</option><option>Bingo</option><option>Gincana</option><option>Outro</option></select></div><div class="form-group"><label class="form-label">Data</label><input type="date" class="form-control" id="rData" value="'+dataDefault+'"></div></div><div class="form-row"><div class="form-group"><label class="form-label">Total arrecadado (R$)</label><input type="number" class="form-control" id="rArr" min="0" step="0.01" placeholder="0,00"></div><div class="form-group"><label class="form-label">Custo total (R$)</label><input type="number" class="form-control" id="rCus" min="0" step="0.01" placeholder="0,00"></div></div>'+camposPagamentoRifa(),'<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="salvarRifa()">Salvar</button>');
 }
-function salvarRifa(editId){if(!exigirPermissao('rifas_operar','salvar rifas e eventos'))return;
+async function salvarRifa(editId){if(!exigirPermissao('rifas_operar','salvar rifas e eventos'))return;
   const nome=document.getElementById('rNome').value.trim();
   const tipo=document.getElementById('rTipo').value;
   const data=document.getElementById('rData').value;
@@ -3468,7 +3469,7 @@ function salvarRifa(editId){if(!exigirPermissao('rifas_operar','salvar rifas e e
     if(lancArrId)db.lancamentos.push({id:lancArrId,data,tipo:'receita',categoria:'Rifa',descricao:tipo+': '+nome,valor:arr,formaPagamento:formaArr,status:'confirmado'});
     if(lancCusId)db.lancamentos.push({id:lancCusId,data,tipo:'despesa',categoria:'Rifa',descricao:'Custo '+tipo+': '+nome,valor:cus,formaPagamento:formaCus,status:'confirmado'});
   }
-  salvarDB();closeModal();renderRifas();
+  if(!await salvarDB())return;closeModal();renderRifas();
 }
 function editarRifa(id){if(!exigirPermissao('rifas_operar','editar rifas e eventos'))return;
   const r=db.rifas.find(x=>x.id===id);if(!r)return;
@@ -3484,14 +3485,14 @@ function editarRifa(id){if(!exigirPermissao('rifas_operar','editar rifas e event
     '<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="salvarRifa(\'' + id + '\')">&#10003; Salvar alterações</button>'
   );
 }
-function delRifa(id){if(!exigirPermissao('rifas_admin','excluir rifas e eventos'))return;confirmar('Excluir esta rifa/evento?',()=>{
+function delRifa(id){if(!exigirPermissao('rifas_admin','excluir rifas e eventos'))return;confirmar('Excluir esta rifa/evento?',async()=>{
   const rifa=db.rifas.find(r=>r.id===id);
   if(rifa){
     if(rifa.lancamentoArrId)db.lancamentos=db.lancamentos.filter(l=>l.id!==rifa.lancamentoArrId);
     if(rifa.lancamentoCusId)db.lancamentos=db.lancamentos.filter(l=>l.id!==rifa.lancamentoCusId);
   }
   db.rifas=db.rifas.filter(r=>r.id!==id);
-  salvarDB();renderRifas();
+  if(!await salvarDB())return;renderRifas();
 });}
 
 
@@ -4315,8 +4316,8 @@ function montarSecaoMensalidadesRelatorio(mes,ano){
   const lista=db.mensalidades.filter(m=>m.mes===mes&&m.ano===ano&&m.status!=='isento');
   const pagas=lista.filter(m=>m.status==='pago');
   const pendentes=lista.filter(m=>m.status==='pendente');
-  const recebidas=pagas.reduce((a,m)=>a+(Number(m.valor)||0),0);
-  const aberto=pendentes.reduce((a,m)=>a+(Number(m.valor)||0),0);
+  const recebidas=lista.reduce((a,m)=>a+jaRecebido(m),0);
+  const aberto=pendentes.reduce((a,m)=>a+emAberto(m),0);
   const trabalhadoresIsentos=trabsValidosParaPeriodo(mes,ano).filter(t=>trabIsentoNoPeriodo(t,mes,ano));
   let resumo='<div class="report-summary-row">'+
     '<div class="report-summary-box"><div class="report-summary-label">Recebido</div><div class="report-summary-value valor-positivo">'+fmt(recebidas)+'</div><div class="text-muted">'+pagas.length+' pagamento(s)</div></div>'+
@@ -4331,7 +4332,7 @@ function montarSecaoMensalidadesRelatorio(mes,ano){
     return ta.nome.localeCompare(tb.nome);
   }).map(m=>{
     const t=db.trabalhadores.find(x=>x.id===m.trabalhadorId)||{nome:'Trabalhador não encontrado'};
-    return '<tr><td>'+escapeHTML(t.nome)+'</td><td>'+fmt(m.valor)+'</td><td><span class="badge '+(m.status==='pago'?'badge-verde':'badge-vermelho')+'">'+(m.status==='pago'?'Pago':'Pendente')+'</span></td><td>'+(m.dataPagamento?fmtData(m.dataPagamento):'-')+'</td></tr>';
+    return '<tr><td>'+escapeHTML(t.nome)+'</td><td>'+fmt(m.valor)+(m._restante?' · faltam '+fmt(m._restante):'')+'</td><td><span class="badge '+(m.status==='pago'?'badge-verde':'badge-vermelho')+'">'+(m.status==='pago'?'Pago':'Pendente')+'</span></td><td>'+(m.dataPagamento?fmtData(m.dataPagamento):'-')+'</td></tr>';
   }).join('');
   const tabela=linhas?'<div class="table-wrap"><table class="report-table"><thead><tr><th>Trabalhador</th><th>Valor</th><th>Status</th><th>Pagamento</th></tr></thead><tbody>'+linhas+'</tbody></table></div>':'<div class="report-empty">Não há cobranças geradas; apenas trabalhadores isentos no período.</div>';
   return resumo+tabela;
@@ -4343,7 +4344,7 @@ function montarSecaoInadimplenciaRelatorio(){
     const t=db.trabalhadores.find(x=>x.id===m.trabalhadorId)||{nome:'Trabalhador não encontrado'};
     if(!agrupado[t.id||t.nome])agrupado[t.id||t.nome]={nome:t.nome,meses:[],valor:0};
     agrupado[t.id||t.nome].meses.push({mes:m.mes,ano:m.ano});
-    agrupado[t.id||t.nome].valor+=Number(m.valor)||0;
+    agrupado[t.id||t.nome].valor+=emAberto(m);
   });
   const itens=Object.values(agrupado).sort((a,b)=>b.valor-a.valor);
   if(!itens.length)return '<div class="report-empty">Nenhuma inadimplência em aberto até este período.</div>';
@@ -4429,7 +4430,7 @@ function pgRelatorios(){if(!exigirPermissao('relatorios_visualizar','visualizar 
 }
 
 // DADOS DE EXEMPLO
-function carregarExemplos(){
+async function carregarExemplos(){
   // só carrega exemplos se o banco estiver completamente vazio
   if(db.trabalhadores.length>0||db.lancamentos.length>0)return;
   const ts=[
@@ -4455,7 +4456,7 @@ function carregarExemplos(){
     {id:uid(),data:ontem,tipo:'despesa',categoria:'Agua/Luz',descricao:'Conta de energia eletrica',valor:180,formaPagamento:'PIX',status:'confirmado'},
     {id:uid(),data:h,tipo:'receita',categoria:'Doacao',descricao:'Doacao espontanea',valor:100,formaPagamento:'Dinheiro',status:'confirmado'}
   );
-  salvarDB();
+  if(!await salvarDB())return;
 }
 
 // expõe funções no window pois o script é type=module
@@ -4487,7 +4488,7 @@ async function init(){
     await carregarAuditoriaPorPerfil();
     await migrarAuditoriaLegadaSeNecessario();
     // Dados de exemplo não são inseridos automaticamente em produção.
-    migrarTrabalhadores();
+    await migrarTrabalhadores();
     const agora=new Date();
     document.getElementById('mesAnoAtual').textContent=mesNome(agora.getMonth()+1)+' de '+agora.getFullYear();
     filtroMes=getMes();filtroAno=getAno();

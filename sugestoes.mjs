@@ -15,6 +15,19 @@ function isento(t,periodo){
 }
 function competencia(m){return String(m.ano)+'-'+String(m.mes).padStart(2,'0')}
 
+function periodoInformado(texto){
+  const meses=['janeiro','fevereiro','marco','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+  const pedidos=new Set(),anos=new Set(texto.match(/\b(?:19|20)\d{2}\b/g)||[]);
+  for(const [i,mes] of meses.entries()){
+    if(new RegExp('\\b(?:'+mes+'|'+mes.slice(0,3)+')\\b').test(texto))pedidos.add(i+1);
+  }
+  for(const m of texto.matchAll(/\b(\d{1,2})[./-](?:19|20)\d{2}\b|\b(?:19|20)\d{2}[./-](\d{1,2})\b/g))
+    pedidos.add(Number(m[1]||m[2]));
+  const ambigua=anos.size>1||pedidos.size>1||/\b\d{1,2}[./-]\d{1,2}\b/.test(texto)||
+    /\b(?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\w*[./-]\d{2}\b/.test(texto);
+  return {mes:[...pedidos][0],ano:[...anos][0],ambigua};
+}
+
 export async function sugerir(f,db,consultar){
   const {movimento:m,assistido:a,restante:valor}=f;
   if(a?.regras?.ativa!==true)return sem('Sugestões desativadas.');
@@ -41,6 +54,11 @@ export async function sugerir(f,db,consultar){
   const intencoes=['mensalidade','cantina','rifa','doacao'].filter(k=>new RegExp('\\b'+k+'s?\\b').test(texto));
   if(intencoes.length>1)return sem('A descrição indica finalidades diferentes. Divida o valor manualmente.');
   const finalidade=intencoes[0];
+  const pedido=periodoInformado(texto);
+  const comPeriodo=entradaBanco&&(!finalidade||finalidade==='mensalidade')&&
+    (pedido.ambigua||pedido.mes!==undefined||pedido.ano);
+  if(comPeriodo&&(pedido.ambigua||!pedido.mes||existentes.length))
+    return sem('Competência ambígua ou com lançamento anterior. Confira mês e ano antes de vincular.');
   if(entradaBanco&&existentes.length&&finalidade&&existentes.some(l=>normalizar(l.categoria)!==finalidade))
     return sem('A descrição diverge do lançamento já registrado. Verifique uma possível duplicidade.');
   if(entradaBanco&&existentes.some(l=>normalizar(l.categoria)==='rifa'))
@@ -73,12 +91,14 @@ export async function sugerir(f,db,consultar){
     if(r.mensalidades===true&&(!finalidade||finalidade==='mensalidade')){
       for(const item of db.mensalidades||[]){
         if(!elegivel('mensalidades',item,'entrada')||item.trabalhadorId!==pessoa.id)continue;
+        if(comPeriodo&&(Number(item.mes)!==pedido.mes||pedido.ano&&String(item.ano)!==pedido.ano))continue;
         const periodo=competencia(item);
         if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(periodo)||periodo>dia.slice(0,7)||isento(pessoa,periodo))continue;
         incluir('mensalidades',item,'mensalidade');
       }
     }
-    if(r.cantina===true&&(!finalidade||finalidade==='cantina')){
+    if(comPeriodo&&possibilidades.length!==1)return sem('A competência indicada não corresponde a uma única cobrança disponível.');
+    if(!comPeriodo&&r.cantina===true&&(!finalidade||finalidade==='cantina')){
       for(const d of db.devedores||[]){
         if(!elegivel('devedores',d,'entrada')||d.origem!=='Cantina'||d.dataDivida!==dia)continue;
         const venda=d.cantinaId&&(db.cantina||[]).find(v=>v?.id===d.cantinaId&&v.tipo==='entrada');
@@ -87,7 +107,7 @@ export async function sugerir(f,db,consultar){
           incluir('devedores',d,'cantina');
       }
     }
-    if(r.rifas===true&&(!finalidade||finalidade==='rifa')&&f.situacao!=='Parcial'){
+    if(!comPeriodo&&r.rifas===true&&(!finalidade||finalidade==='rifa')&&f.situacao!=='Parcial'){
       for(const rifa of db.rifas||[]){
         if(rifa?.ativa!==true||!Array.isArray(rifa.reservas))continue;
         for(const res of rifa.reservas){
