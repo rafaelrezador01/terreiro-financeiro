@@ -170,6 +170,10 @@ async function main(){
         await deny(u,livro+k,null);
       }
       await deny(u,livro+'historico/t_1');
+      await deny(u,livro+'regras/ativa',true);
+      await deny(u,livro+'pagadores/t_1/v_1',{trabalhadorId:'a'});
+      await deny(u,livro+'pagadores/t_1');
+      if(u!==boss&&u!==reader)await deny(u,livro+'regras');
       await deny(u,livro+'fichas');
       if(u!==boss&&u!==reader)await deny(u,livro+'fichas/t_1');
     }
@@ -184,6 +188,10 @@ async function main(){
     assert.equal(await request(admin,livro),null);
     await deny(conc,livro,{'fichas/t_1':change['fichas/t_1']},'PATCH');
     await deny(conc,livro,{...change,'historico/t_1/ev':{...change['historico/t_1/ev'],acao:'desfazer'}},'PATCH');
+    await request(admin,livro+'regras',{ativa:true});
+    await request(admin,livro+'pagadores/t_1/v_1',{versao:1,trabalhadorId:'a'});
+    await deny(conc,livro,{...change,'historico/t_1/ev':{...change['historico/t_1/ev'],vinculo:0}},'PATCH');
+    assert.equal(await request(admin,livro+'fichas/t_1'),null);
     await request(conc,livro,change,'PATCH');
     await deny(conc,livro,change,'PATCH');
     await deny(conc,livro+'historico/t_1/ev',null);

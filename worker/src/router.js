@@ -52,13 +52,15 @@ export function createWorker({session,send,wait=sleep}){
           if(conciliar){
             if(!manual(env))fail(503,'CONCILIACAO_DESLIGADA');
             if(!await user.permissions('conciliar'))fail(403,'ACESSO_NEGADO');
-            const gravar=async(evento,destinos)=>{
+            const escrever=async fn=>{
               const {CONC_UID:uid,CONC_EMAIL:email,CONC_PASSWORD:password}=env;
               if(!uid||uid===env.SYNC_UID||!email||!password)fail(503,'CONFIGURACAO');
-              return session(env,null,service=>service.gravar(evento,destinos),{uid,email,password});
+              return session(env,null,fn,{uid,email,password});
             };
+            const gravar=(evento,destinos)=>escrever(service=>service.gravar(evento,destinos));
+            const associar=evento=>escrever(service=>service.associar(evento));
             const podeDesfazer=await user.permissions('desfazer');
-            return reply(200,await executar({...user.livro,gravar},body,user.uid,podeDesfazer));
+            return reply(200,await executar({...user.livro,gravar,associar},body,user.uid,podeDesfazer));
           }
           if(!atualizar)return reply(200,await user.extrato(manual(env)&&await user.permissions('conciliar')));
           // Remover a trava só depois de confirmar o formato real, com autorização.

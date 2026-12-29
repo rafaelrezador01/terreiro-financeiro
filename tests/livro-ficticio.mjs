@@ -10,9 +10,19 @@ export function ficticio(movimentos){
       {id:'saida',tipo:'despesa',categoria:'Materiais',descricao:'Mercado de exemplo',valor:127.45}
     ].map(i=>({...i,status:'confirmado'}))
   };
-  const fichas={},destinos={},eventos={};
+  const fichas={},destinos={},eventos={},pagadores={};
+  const regras={ativa:true,mensalidades:true,cantina:true,rifas:true,doacoes:true,despesas:true};
   return {
-    db,fichas,destinos,eventos,
+    db,fichas,destinos,eventos,pagadores,regras,
+    ajuda(id){
+      const e=pagadores[id]?.at(-1);
+      return regras.ativa?{regras,versao:e?.versao||0,trabalhadorId:e?.trabalhadorId||''}:null;
+    },
+    associar(e){
+      const lista=pagadores[e.id]??=[];
+      if(e.versao!==lista.length+1)throw Error('REVISAR');
+      lista.push({...e,quando:Date.now()});
+    },
     movimento:id=>movimentos.find(m=>m.id===id),
     ficha:id=>fichas[id],destino:key=>destinos[key],
     registro(tipo,id){

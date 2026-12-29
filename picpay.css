@@ -41,6 +41,15 @@
 .pp-manual button{margin:4px 6px 0 0}
 .pp-manual .pp-note{margin:6px 0 12px}
 .pp-form{padding:1px 14px 14px;background:#f6f7f4;border-radius:12px}
+.pp-help{padding:14px 16px;margin:14px 0;border-radius:12px;background:#f4f6f8;border:1px solid #d9e1e7;font-size:13px}
+.pp-help[data-nivel="Alta"]{background:#f1f8f3;border-color:#bfdac7}
+.pp-help[data-nivel="Média"]{background:#fff8ea;border-color:#ecdbb7}
+.pp-help .pp-heading small{letter-spacing:.7px;color:#425546}
+.pp-level{border-radius:20px;background:white;padding:4px 9px;color:#354e46;font-size:12px}
+.pp-help strong{display:block;font-size:17px;margin:8px 0 4px}
+.pp-help details,.pp-help p,.pp-help button{margin-top:9px}
+.pp-help details{border-top:1px solid #26342426;padding-top:9px}
+.pp-help .pp-split{font-weight:600}
 .pp-item,.pp-event{border-top:1px solid var(--line);padding:10px 0}
 .pp-item{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .pp-rest{color:var(--green);font-size:16px}

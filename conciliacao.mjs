@@ -46,7 +46,7 @@ async function lerDestino(io,tipo,id,sentido){
 // O adaptador lê somente o movimento selecionado, uma página do histórico
 // e os destinos escolhidos. A versão de cada um é conferida novamente no RTDB.
 export async function executar(io,p,autor,podeDesfazer){
-  validar(campos(p,['id','acao','versao','motivo','itens','antes','tipo','alvo','valor','instante','sentido']));
+  validar(campos(p,['id','acao','versao','motivo','itens','antes','tipo','alvo','valor','instante','sentido','vinculo']));
   const {id,acao,versao,motivo}=p;
   validar(typeof id==='string'&&/^t_[a-zA-Z0-9_-]{1,128}$/.test(id));
   const [m,f]=await Promise.all([io.movimento(id),io.ficha(id)]);
@@ -54,8 +54,32 @@ export async function executar(io,p,autor,podeDesfazer){
   const atual=resumo(m,f);
   if(acao==='abrir'){
     validar(p.antes===undefined||natural(p.antes));
-    return {movimento:m,...atual,itens:f?.itens||[],podeDesfazer,
+    const assistido=p.antes===undefined&&io.ajuda?await io.ajuda(id):null;
+    return {movimento:m,...atual,itens:f?.itens||[],podeDesfazer,assistido,
       historico:await io.historico(id,Math.min(p.antes??Infinity,atual.versao+1))};
+  }
+  if(acao==='saldos'||acao==='associar'){
+    const ajuda=await io.ajuda?.(id);
+    if(!ajuda)fail(403,'ACESSO_NEGADO');
+    conferir(m.estado==='POSTED'&&['Pendente','Parcial','Revertido'].includes(atual.situacao)&&
+      versao===atual.versao&&p.vinculo===ajuda.versao);
+    if(acao==='saldos'){
+      validar(Array.isArray(p.itens)&&p.itens.length>0&&p.itens.length<=12);
+      for(const i of p.itens)validar(campos(i,['tipo','alvo'])&&fontes.includes(i.tipo)&&chave(i.alvo));
+      const saldos=await Promise.all(p.itens.map(async({tipo,alvo})=>{
+        const {saldo,limite}=await lerDestino(io,tipo,alvo,m.sentido);
+        return {tipo,alvo,limite,disponivel:limite-(saldo?.usado||0)};
+      }));
+      return {saldos};
+    }
+    validar(m.sentido==='entrada'&&simples(motivo)&&(p.alvo===''||chave(p.alvo)));
+    conferir(p.alvo!==ajuda.trabalhadorId);
+    const t=p.alvo?await io.registro('trabalhadores',p.alvo):null;
+    if(p.alvo)conferir(t?.reg.id===p.alvo&&t.reg.ativo!==false);
+    const evento={id,autor,motivo:motivo.trim(),antes:ajuda.trabalhadorId,trabalhadorId:p.alvo,
+      versao:ajuda.versao+1,ficha:versao,indice:t?.indice||''};
+    await io.associar(evento);
+    return {versao:evento.versao,trabalhadorId:p.alvo};
   }
   if(acao==='consultar'){
     validar(fontes.includes(p.tipo)&&chave(p.alvo));
@@ -113,6 +137,12 @@ export async function executar(io,p,autor,podeDesfazer){
     situacao,total,...(itens.length?{itens}:{})};
   const antes=f||{versao:0,situacao:'Pendente',total:0};
   const evento={id,autor,acao,motivo:motivo.trim(),antes,depois,versao:depois.versao};
+  if(acao==='confirmar'&&p.vinculo!==undefined){
+    validar(natural(p.vinculo));
+    const ajuda=await io.ajuda?.(id);
+    conferir(ajuda&&ajuda.versao===p.vinculo);
+    evento.vinculo=p.vinculo;
+  }
   await io.gravar(evento,destinos);
   return resumo(m,depois);
 }

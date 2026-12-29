@@ -4,7 +4,7 @@ const read=file=>fs.readFileSync(require.resolve('../'+file),'utf8');
 const output=process.argv[2];
 if(!output)throw Error('Informe o destino HTML fora do repositório.');
 const style=read('picpay.css');
-const moduleText=['worker/src/errors.js','conciliacao.mjs','tests/livro-ficticio.mjs','picpay.js']
+const moduleText=['worker/src/errors.js','conciliacao.mjs','sugestoes.mjs','tests/livro-ficticio.mjs','picpay.js']
   .map(file=>read(file).replace(/^import .*$/gm,'').replace(/^export /gm,'')).join('\n');
 function sample(){
   const now=Date.now(),ago=mins=>now-mins*60000;
@@ -17,16 +17,40 @@ function sample(){
     ['Papelaria de exemplo','Impressos',-3200,'Pix','REVERSED']
   ];
   const movimentos=Array.from({length:26},(_,i)=>{
-    const [nome,categoria,valor,forma,estado]=i===0?['Contribuição A','Divisão em três',10000,'Pix','POSTED']:
-      i===4?['Familiar de exemplo','Duas competências',13000,'Pix','POSTED']:labels[i%labels.length];
+    const exemplos={
+      0:['Participante B','Mensalidades',13000,'Pix','POSTED'],
+      2:['Participante R','Rifa',2000,'Pix','POSTED'],
+      4:['Familiar de exemplo','Mensalidades',13000,'Pix','POSTED'],
+      6:['Contribuição A','Divisão em três',10000,'Pix','POSTED'],
+      7:['Participante A','Cantina',1500,'Pix','POSTED'],
+      8:['Participante C','Doação',5000,'Pix','POSTED'],
+      10:['','Sem identificação',6500,'Pix','POSTED'],
+      12:['Participante A','Mensalidade',6500,'Pix','POSTED'],
+      14:['Oficina de exemplo','Manutenção',-7800,'Pix','POSTED']
+    };
+    const [nome,categoria,valor,forma,estado]=exemplos[i]||labels[i%labels.length];
     return {id:'t_'+(i+1),instante:ago(105+i*1350),nome,categoria,centavos:Math.abs(valor),forma,estado,
-      sentido:valor>0?'entrada':'saida',descricao:'Movimento fictício '+(i+1)};
+      sentido:valor>0?'entrada':'saida',descricao:i===10?'Pix sem identificação':
+        exemplos[i]?categoria:'Movimento fictício '+(i+1)};
   });
   const base=day.format(now);
   const data={movimentos,to:base,from:new Date(Date.parse(base)-29*86400000).toISOString().slice(0,10),
     posicao:{centavos:182455,aplicadoCentavos:182455,bloqueadoCentavos:0,instante:ago(30),provedor:ago(30),sucesso:ago(24)},
     historico:[24,185,290].map((v,i)=>({instante:ago(v),estado:i===1?'erro':'ok',quantidade:26}))};
   const io=ficticio(movimentos);
+  const db=io.db;
+  for(const id of ['b','c','r'])db.trabalhadores.push({id,nome:'Participante '+id.toUpperCase()});
+  for(const id of ['b','c'])for(const n of [2,1]){
+    const data=new Date(Date.UTC(Number(base.slice(0,4)),Number(base.slice(5,7))-1-n,1));
+    db.mensalidades.push({id:id+n,trabalhadorId:id,mes:data.getUTCMonth()+1,ano:data.getUTCFullYear(),valor:65,status:'pendente'});
+  }
+  const dataGira=day.format(movimentos[7].instante);
+  Object.assign(db.devedores[0],{dataDivida:dataGira,cantinaId:'v1'});
+  db.cantina=[{id:'v1',tipo:'entrada',data:dataGira,dataGira}];
+  db.rifas=[{id:'sorteio',ativa:true,lancamentoArrId:'rifa',reservas:[{trabalhadorId:'r',valor:20,status:'reservado'}]}];
+  db.lancamentos.find(l=>l.id==='saida').data=day.format(movimentos[1].instante);
+  for(const n of [55,85])db.lancamentos.push({id:'oficina'+n,descricao:'Oficina de exemplo',status:'confirmado',
+    data:day.format(ago(n*1440)),valor:75,tipo:'despesa',categoria:'Manutencao'});
   async function local(path,payload){
     if(path==='conciliacao')return executar(io,payload,'Supremo fictício',true);
     if(path==='atualizar-extrato'){
@@ -42,7 +66,8 @@ function sample(){
 fs.writeFileSync(output,`<!doctype html><html lang="pt-BR"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>TULUCA · Conciliação manual</title>
+<title>TULUCA · Sugestões de conciliação</title>
 <style>body{margin:0;background:#f4f1eb;font-family:Inter,system-ui,sans-serif}header{background:#204e3b;color:white;padding:16px 5%;display:flex;justify-content:space-between;gap:12px;align-items:center}header b{letter-spacing:2px}header span{font-size:13px;text-align:right}main{padding:clamp(12px,4vw,44px)}${style}</style></head>
-<body><header><b>TULUCA</b><span>Prévia offline · Sem conexão bancária</span></header><main></main>
+<body><header><b>TULUCA</b><span>Prévia offline · Dados fictícios</span></header>
+<aside style="max-width:1180px;margin:22px auto 0;padding:0 18px;color:#215c46;font-size:15px">Para testar, abra <b>Conciliar</b> no Pix de R$ 130 do Participante B. Recarregue a página para recomeçar.</aside><main></main>
 <script>${moduleText}\n(${sample.toString()})();</script></body></html>`);

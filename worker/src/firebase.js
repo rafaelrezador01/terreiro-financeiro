@@ -49,6 +49,15 @@ export async function session(env,token,fn,conciliador){
       movimento:id=>ler('extrato/movimentos/'+id),
       ficha:id=>ler('manual/fichas/'+id),
       destino:key=>ler('manual/destinos/'+key),
+      async ajuda(id){
+        const regras=await ler('manual/regras');
+        if(regras?.ativa!==true)return null;
+        const pagador=await deadline(get(query(ref(db,manual+'pagadores/'+id),
+          orderByChild('versao'),limitToLast(1))),3500);
+        let versao=0,trabalhadorId='';
+        pagador.forEach(c=>{({versao,trabalhadorId}=c.val())});
+        return {regras,versao,trabalhadorId};
+      },
       async registro(tipo,id){
         const snap=await deadline(get(query(ref(db,'axe_financeiro/'+tipo),
           orderByChild('id'),equalTo(id),limitToFirst(2))),3500);
@@ -66,6 +75,11 @@ export async function session(env,token,fn,conciliador){
       }
     };
     if(conciliador)return await fn({
+      async associar(evento){
+        const path=manual+'pagadores/'+evento.id+'/v_'+evento.versao;
+        try{await deadline(set(ref(db,path),{...evento,quando:serverTimestamp()}),3500)}
+        catch(err){if(denied(err))fail(409,'REVISAR');throw err}
+      },
       async gravar(evento,destinos){
         const ev=crypto.randomUUID(),{id,depois}=evento;
         const changes={

@@ -68,6 +68,7 @@ let seeded=false;
 try{
   assert.equal(await fixture(''),null,'Emulador não está vazio');
   const legacy={axe_financeiro:{
+    trabalhadores:[{id:'a',nome:'Participante A',ativo:true},{id:'b',ativo:false}],
     lancamentos:[{id:'manual',tipo:'receita',status:'confirmado',valor:65},
       {id:'rifa',tipo:'receita',categoria:'Rifa',status:'confirmado',valor:20}],
     mensalidades:[{id:'m1',valor:65,status:'pendente'},{id:'m2',valor:65,status:'pendente'}],
@@ -254,6 +255,42 @@ try{
   for(const [path,original] of Object.entries(legacy))assert.deepEqual(await fixture(path),original);
   assert.deepEqual((await check(tes,200,'extrato')).posicao,updated.posicao);
   console.log('OK · divisão em três, estorno completo, excedente e preservação do Pix posterior');
+  const before=await fixture(baseManual);
+  const pessoa={id:vinte.id,acao:'associar',versao:2,vinculo:0,alvo:'a',motivo:'Referência fictícia conferida'};
+  await manual(unknown,403,pessoa);
+  await manual(tes,403,pessoa);
+  await fixture(baseManual+'regras',{ativa:true,mensalidades:true});
+  await manual(tes,409,{...pessoa,alvo:'b'});
+  const vinc=await manual(tes,200,pessoa);
+  assert.equal(vinc.versao,1);
+  await manual(second,409,pessoa);
+  const aberto=await manual(second,200,{id:vinte.id,acao:'abrir'});
+  assert.equal(aberto.assistido.trabalhadorId,'a');
+  const consulta={id:vinte.id,acao:'saldos',versao:2,vinculo:1,itens:[{tipo:'mensalidades',alvo:'m1'}]};
+  assert.equal((await manual(second,200,consulta)).saldos[0].disponivel,2000);
+  await manual(second,400,{...consulta,itens:Array(13).fill(consulta.itens[0])});
+  await manual(boss,200,{...pessoa,vinculo:1,alvo:''});
+  const registros=await fixture(baseManual+'pagadores/'+vinte.id);
+  assert.equal(registros.v_1.autor,tes.localId);
+  assert.equal(registros.v_2.antes,'a');assert.equal(registros.v_2.trabalhadorId,'');
+  assert.equal(registros.v_2.autor,boss.localId);
+  for(const path of ['historico','fichas','destinos'])assert.deepEqual(await fixture(baseManual+path),before[path]);
+  assert.deepEqual(await fixture('axe_financeiro'),legacy.axe_financeiro);
+  console.log('OK · vínculo de terceiro auditado e removível, saldo parcial, autorização e isolamento');
+  await mf.dispose();mf=new Miniflare(options);
+  const proposto={...vinte,versao:2,vinculo:1,itens:[{...p1.itens[0],centavos:2000}]};
+  await manual(second,409,proposto);
+  assert.deepEqual(await fixture(baseManual+'fichas'),before.fichas);
+  assert.equal((await manual(second,200,{...proposto,vinculo:2})).situacao,'Conciliado');
+  const auditado=await manual(boss,200,{acao:'abrir',id:vinte.id});
+  assert.equal(auditado.historico[0].vinculo,2);
+  await manual(boss,200,{...vinte,versao:3,acao:'desfazer',itens:undefined});
+  assert.equal((await fixture(baseManual+'destinos/mensalidades_m1')).usado,4500);
+  const novo=await inserir('t_novo',2000);
+  await manual(tes,200,{...novo,vinculo:0,itens:proposto.itens});
+  await manual(boss,200,{...novo,versao:1,acao:'desfazer',itens:undefined});
+  assert.deepEqual(await fixture('axe_financeiro'),legacy.axe_financeiro);
+  console.log('OK · vínculo alterado recusa sugestão antiga, confirmação assistida auditada e reversível');
 }finally{
   if(seeded)await fixture('',null);
   await mf.dispose();

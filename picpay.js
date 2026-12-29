@@ -1,4 +1,5 @@
 import {tipos,fontes,elegivel,valorOriginal} from './conciliacao.mjs';
+import {sugerir} from './sugestoes.mjs';
 // Dados externos são inseridos exclusivamente como texto.
 const brl=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
 const date=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -267,7 +268,72 @@ function abrirManual(card,row,call,signal,cadastro,render,bloquear){
     const motivo=node('input');motivo.maxLength=140;motivo.placeholder='Ex. comprovante conferido, sem dados pessoais';
     const salvar=botao('Revisar divisão',()=>revisar('confirmar'),'pp-update');
     const ignorar=botao('Ignorar',()=>revisar('ignorar'));
+    const painel=node('div','pp-help');
+    let aplicar;
+    const sugeridos=new Set();
+    async function ajuda(){
+      const a=f.assistido;
+      if(!a?.regras?.ativa||!pode)return;
+      painel.replaceChildren(node('p','','Conferindo pendências…'));
+      let sugestao;
+      try{
+        sugestao=await sugerir(f,cadastro(),async itens=>{
+          const resposta=await solicitar({acao:'saldos',versao:f.versao,vinculo:a.versao,itens});
+          return resposta?.saldos;
+        });
+      }catch{
+        sugestao={nivel:'Baixa',titulo:'Revisão manual',motivo:'Não foi possível conferir os registros.',itens:[]};
+      }
+      if(!dialog.isConnected||signal.aborted)return;
+      const {nivel,titulo,motivo:explicacao,itens}=sugestao;
+      const topo=node('div','pp-heading');
+      topo.append(node('small','',itens.length?'SUGESTÃO DISPONÍVEL':'ANÁLISE'),node('b','pp-level','Confiança '+nivel.toLowerCase()));
+      painel.dataset.nivel=nivel;
+      painel.replaceChildren(topo,node('strong','',titulo),node('p','',explicacao));
+      for(const i of itens)painel.append(node('p','pp-split',descricao(i)));
+      if(itens.length){
+        aplicar=botao('Usar no rascunho',()=>{
+          if(draft.length||close.disabled)return;
+          for(const i of itens){const item={...i};draft.push(item);sugeridos.add(item)}
+          desenhar();
+          avisar('Rascunho preenchido. Revise os itens e justifique antes de confirmar.');
+        },'pp-update');
+        aplicar.disabled=!!draft.length;
+        painel.append(aplicar);
+      }
+      const guia=node('details');
+      guia.append(node('summary','','Como são avaliadas as sugestões?'),
+        node('p','','Alta indica uma correspondência única com valor e identidade compatíveis. Média indica um pagamento parcial, terceiro, histórico ou mais de uma opção. Baixa indica dados insuficientes ou conflito.'),
+        node('p','','O valor sozinho não decide. Nenhum lançamento é confirmado automaticamente.'));
+      const regras={mensalidades:'mensalidades',cantina:'cantina',rifas:'rifas',doacoes:'doações',despesas:'despesas'};
+      guia.append(node('p','','Regras ativas além do vínculo com lançamentos existentes · '+
+        (Object.keys(regras).filter(k=>a.regras[k]===true).map(k=>regras[k]).join(', ')||'nenhuma')));
+      painel.append(guia);
+      if(m.sentido!=='entrada')return;
+      const terceiro=node('details'),select=node('select'),justificativa=node('input');
+      select.name='trabalhador';
+      select.add(new Option('Sem associação',''));
+      for(const t of cadastro().trabalhadores||[])if(t&&t.ativo!==false)select.add(new Option(t.nome+' · #'+t.id,t.id));
+      select.value=a.trabalhadorId;
+      justificativa.maxLength=140;justificativa.name='justificativaVinculo';
+      const label=a.trabalhadorId?'Terceiro associado · '+(select.selectedOptions[0]?.textContent||'Revisar vínculo'):'Outra pessoa fez o pagamento?';
+      terceiro.append(node('summary','',label),
+        node('p','','Associe o pagador a um trabalhador somente para este movimento. Selecione “Sem associação” para remover o vínculo. A mudança fica no histórico do pagador.'),
+        campo('Trabalhador',select),campo('Motivo do vínculo ou remoção',justificativa),
+        botao('Salvar associação',async()=>{
+          if(draft.length)return avisar('Remova as parcelas do rascunho antes de alterar o pagador.');
+          if(select.value===a.trabalhadorId||justificativa.value.trim().length<3)return avisar('Altere a seleção e informe o motivo.');
+          const resultado=await solicitar({acao:'associar',versao:f.versao,vinculo:a.versao,
+            alvo:select.value,motivo:justificativa.value.trim()});
+          if(!resultado)return;
+          Object.assign(a,resultado);
+          await ajuda();
+          if(!notice.textContent)avisar('Associação atualizada. Nenhum valor foi distribuído.');
+        }));
+      painel.append(terceiro);
+    }
     function desenhar(){
+      if(aplicar)aplicar.disabled=!!draft.length;
       list.replaceChildren();
       for(const [n,i] of draft.entries()){
         const linha=node('div','pp-item');
@@ -326,7 +392,8 @@ function abrirManual(card,row,call,signal,cadastro,render,bloquear){
       }
       form.append(campo('Destino',tipo),source,detail,info,consultar,campo('Valor em reais',valor),botao('Adicionar à divisão',adicionar));
       desenhar();
-      editor.append(list,form);
+      painel.hidden=!f.assistido?.regras?.ativa;
+      editor.append(painel,list,form);
       acoes.append(salvar);
       if(!f.itens.length)acoes.append(ignorar);
       acoes.append(botao('Deixar pendente',fechar));
@@ -345,7 +412,8 @@ function abrirManual(card,row,call,signal,cadastro,render,bloquear){
       }
       const btn=botao('Confirmar',async()=>{
         const result=await solicitar({acao,versao:f.versao,valor:m.centavos,instante:m.instante,sentido:m.sentido,
-          motivo:motivo.value,...(acao==='confirmar'?{itens:draft}:{})});
+          motivo:motivo.value,...(acao==='confirmar'?{itens:draft}:{}),
+          ...(acao==='confirmar'&&draft.some(i=>sugeridos.has(i))?{vinculo:f.assistido.versao}:{})});
         if(!result)return;
         Object.assign(row,result);render();fechar();
         card.querySelector('.pp-msg').textContent='Registro salvo · '+result.situacao+' · '+money(result.restante)+' sem distribuição.';
@@ -365,6 +433,7 @@ function abrirManual(card,row,call,signal,cadastro,render,bloquear){
         box.append(node('b','',when(e.quando)+' · '+e.acao+' · revisão '+e.versao),
           node('p','',e.antes.situacao+' ('+money(e.antes.total)+') → '+e.depois.situacao+' ('+money(e.depois.total)+')'),
           node('p','',e.motivo),node('small','','Usuário · '+e.autor));
+        if(Number.isSafeInteger(e.vinculo))box.append(node('p','','Decisão com sugestão revisada · vínculo '+e.vinculo));
         for(const i of e.depois.itens||[])box.append(node('p','',descricao(i)));
         hist.append(box);cursor=e.versao;
       }
@@ -372,6 +441,7 @@ function abrirManual(card,row,call,signal,cadastro,render,bloquear){
     }
     pagina(f.historico);
     if(f.historico.length)area.append(hist);
+    await ajuda();
   }
   abrir();
 }
