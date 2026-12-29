@@ -4,7 +4,7 @@ const read=file=>fs.readFileSync(require.resolve('../'+file),'utf8');
 const output=process.argv[2];
 if(!output)throw Error('Informe o destino HTML fora do repositório.');
 const style=read('picpay.css');
-const moduleText=['worker/src/errors.js','conciliacao.mjs','sugestoes.mjs','tests/livro-ficticio.mjs','picpay.js']
+const moduleText=['worker/src/errors.js','conciliacao.mjs','sugestoes.mjs','agenda.mjs','gira.mjs','painel-gira.mjs','tests/livro-ficticio.mjs','picpay.js']
   .map(file=>read(file).replace(/^import .*$/gm,'').replace(/^export /gm,'')).join('\n');
 function sample(){
   const now=Date.now(),ago=mins=>now-mins*60000;
@@ -51,23 +51,48 @@ function sample(){
   db.lancamentos.find(l=>l.id==='saida').data=day.format(movimentos[1].instante);
   for(const n of [55,85])db.lancamentos.push({id:'oficina'+n,descricao:'Oficina de exemplo',status:'confirmado',
     data:day.format(ago(n*1440)),valor:75,tipo:'despesa',categoria:'Manutencao'});
+  let gira=null,ajuste=0;
+  const fechamentos=[];
+  data.posicao.lote='inicio';
+  const config={ativa:true,normal:60,gira:10,hora:5,limite:48};
+  const estado={dia:day.format(now),usadas:1,ultima:now,conferencia:day.format(now)};
+  const sala={
+    atual:()=>gira,extrato:()=>data,
+    salvarGira:g=>{
+      if(g.versao!==(gira?.versao||0)+1)throw Error('REVISAR');
+      gira=g;
+      if(g.fase==='fechada')fechamentos.unshift(g);
+      if(g.fase==='conferencia'){
+        for(const [n,centavos] of [2500,6000].entries()){
+          const id='t_simulado_'+g.versao+'_'+n;
+          movimentos.unshift({id,instante:g.corte,descricao:'Pix fictício '+(n+1),nome:'',forma:'Pix',estado:'POSTED',
+            sentido:'entrada',categoria:'',centavos});
+          ajuste+=centavos;
+        }
+      }
+    }
+  };
   async function local(path,payload){
+    if(path==='gira')return operarGira(sala,payload,'Supremo fictício');
     if(path==='conciliacao')return executar(io,payload,'Supremo fictício',true);
     if(path==='atualizar-extrato'){
       await new Promise(r=>setTimeout(r,350));
-      data.posicao.sucesso=Date.now();
-      data.historico.unshift({instante:Date.now(),estado:'ok',quantidade:26});
+      const atual=Date.now();
+      data.posicao.centavos+=ajuste;ajuste=0;
+      Object.assign(data.posicao,{sucesso:atual,instante:atual,provedor:atual,lote:'local_'+atual,aplicadoCentavos:data.posicao.centavos});
+      data.historico.unshift({instante:atual,estado:'ok',quantidade:movimentos.length});
       data.historico.length=Math.min(data.historico.length,10);
     }
-    return {...data,movimentos:movimentos.map(m=>({...m,...resumo(m,io.ficha(m.id))}))};
+    const agenda={...planejar(config,estado,gira?.fase,Date.now()),limite:config.limite};
+    return {...data,gira,agenda,fechamentos:fechamentos.slice(0,3),movimentos:movimentos.map(m=>({...m,...resumo(m,io.ficha(m.id))}))};
   }
   montar(document.querySelector('main'),local,new AbortController().signal,true,()=>io.db);
 }
 fs.writeFileSync(output,`<!doctype html><html lang="pt-BR"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>TULUCA · Sugestões de conciliação</title>
+<title>TULUCA · Modo Gira</title>
 <style>body{margin:0;background:#f4f1eb;font-family:Inter,system-ui,sans-serif}header{background:#204e3b;color:white;padding:16px 5%;display:flex;justify-content:space-between;gap:12px;align-items:center}header b{letter-spacing:2px}header span{font-size:13px;text-align:right}main{padding:clamp(12px,4vw,44px)}${style}</style></head>
 <body><header><b>TULUCA</b><span>Prévia offline · Dados fictícios</span></header>
-<aside style="max-width:1180px;margin:22px auto 0;padding:0 18px;color:#215c46;font-size:15px">Para testar, abra <b>Conciliar</b> no Pix de R$ 130 do Participante B. Recarregue a página para recomeçar.</aside><main></main>
+<aside style="max-width:1180px;margin:22px auto 0;padding:0 18px;color:#215c46;font-size:15px">Experimente <b>Abrir uma gira</b> com R$ 100 de caixa. Ao encerrar o período, confira os dois Pix de exemplo. Recarregue a página para recomeçar.</aside><main></main>
 <script>${moduleText}\n(${sample.toString()})();</script></body></html>`);

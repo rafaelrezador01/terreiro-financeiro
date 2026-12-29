@@ -3,6 +3,7 @@ import {limitedJSON} from './http.js';
 import {checkConnection} from './mcp.js';
 import {importar,vinculo} from './extrato.js';
 import {executar} from '../../conciliacao.mjs';
+import {operarGira} from '../../gira.mjs';
 const manual=env=>__LOCAL_TEST__&&env.CONCILIACAO_ATIVA==='true';
 
 const origin='https://rafaelrezador01.github.io';
@@ -24,7 +25,8 @@ export function createWorker({session,send,wait=sleep}){
   return {async fetch(req,env){
     try{
       const url=new URL(req.url);
-      const conciliar=url.pathname==='/v1/conciliacao';
+      const gira=url.pathname==='/v1/gira';
+      const conciliar=gira||url.pathname==='/v1/conciliacao';
       if((!conciliar&&!paths.includes(url.pathname))||url.search)fail(404,'ROTA_INVALIDA');
       if(req.headers.get('Origin')!==origin)fail(403,'ORIGEM_INVALIDA');
       if(req.method==='OPTIONS')return reply(204);
@@ -34,7 +36,7 @@ export function createWorker({session,send,wait=sleep}){
       const token=/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*)$/.exec(req.headers.get('Authorization')||'')?.[1];
       if(!token||token.length>8192)fail(401,'SESSAO_INVALIDA');
       if(!env.FIREBASE_WEB_API_KEY)fail(503,'CONFIGURACAO');
-      const max=conciliar?8192:256;
+      const max=gira?32768:conciliar?8192:256;
       if(Number(req.headers.get('Content-Length'))>max)fail(413,'TAMANHO');
       const body=await deadline(limitedJSON(req,max,400,'CORPO_INVALIDO'),2000);
       if(!body||Array.isArray(body)||typeof body!=='object'||(!conciliar&&Object.keys(body).length))fail(400,'CORPO_INVALIDO');
@@ -57,6 +59,11 @@ export function createWorker({session,send,wait=sleep}){
               if(!uid||uid===env.SYNC_UID||!email||!password)fail(503,'CONFIGURACAO');
               return session(env,null,fn,{uid,email,password});
             };
+            if(gira){
+              if(!__LOCAL_TEST__||env.GIRA_ATIVA!=='true')fail(503,'GIRA_DESLIGADA');
+              const salvarGira=g=>escrever(service=>service.salvarGira(g));
+              return reply(200,await operarGira({atual:user.atual,extrato:()=>user.extrato(false),salvarGira},body,user.uid));
+            }
             const gravar=(evento,destinos)=>escrever(service=>service.gravar(evento,destinos));
             const associar=evento=>escrever(service=>service.associar(evento));
             const podeDesfazer=await user.permissions('desfazer');

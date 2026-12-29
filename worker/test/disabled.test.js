@@ -16,7 +16,10 @@ test('bundle padrão permanece desligado sem rede e sem chaves',async()=>{
    compatibilityDate:config.compatibility_date,host:'127.0.0.1',
    outboundService:async()=>{externas++;return new Response(null,{status:503})}});
  try{
-   for(const path of ['permissoes','verificar-conexao','extrato','atualizar-extrato','conciliacao']){
+   assert.equal(config.vars.AGENDA_ATIVA,'false');
+   assert.equal(config.vars.GIRA_ATIVA,'false');
+   assert.doesNotMatch(script,/scheduled:|\.FAKE\.fetch/);
+   for(const path of ['permissoes','verificar-conexao','extrato','atualizar-extrato','conciliacao','gira']){
      const res=await mf.dispatchFetch('https://local.invalid/v1/'+path,{
        method:'POST',headers:{Origin:'https://rafaelrezador01.github.io'}
      });

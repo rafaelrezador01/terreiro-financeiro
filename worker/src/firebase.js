@@ -3,6 +3,7 @@ import {initializeAuth,inMemoryPersistence,connectAuthEmulator,signInWithEmailAn
 import {getDatabase,connectDatabaseEmulator,forceWebSockets,ref,get,set,update,serverTimestamp,goOffline,query,orderByChild,startAt,endBefore,limitToLast} from '@firebase/database';
 import {equalTo,limitToFirst} from '@firebase/database';
 import {resumo} from '../../conciliacao.mjs';
+import {planejar} from '../../agenda.mjs';
 import {intervalo} from './extrato.js';
 import {deadline,fail} from './errors.js';
 
@@ -45,6 +46,11 @@ export async function session(env,token,fn,conciliador){
     };
     const manual=acct+'manual/';
     const ler=async path=>(await deadline(get(ref(db,acct+path)),3500)).val();
+    async function agenda(){
+      const [config,estado,fase]=await Promise.all(['agenda/config','agenda/estado','giras/atual/fase'].map(ler));
+      return {config,estado,fase};
+    }
+    const atual=()=>ler('giras/atual');
     const livro={
       movimento:id=>ler('extrato/movimentos/'+id),
       ficha:id=>ler('manual/fichas/'+id),
@@ -75,6 +81,11 @@ export async function session(env,token,fn,conciliador){
       }
     };
     if(conciliador)return await fn({
+      async salvarGira(registro){
+        const key='historico/v_'+registro.versao;
+        try{await deadline(update(ref(db,acct+'giras'),{atual:registro,[key]:registro}),6000)}
+        catch(err){if(denied(err))fail(409,'REVISAR');throw err}
+      },
       async associar(evento){
         const path=manual+'pagadores/'+evento.id+'/v_'+evento.versao;
         try{await deadline(set(ref(db,path),{...evento,quando:serverTimestamp()}),3500)}
@@ -106,20 +117,36 @@ export async function session(env,token,fn,conciliador){
         movimentos.unshift({...row,id,...(conciliar?resumo(row,fichas.child(id).val()):{})});
       });
       h.forEach(child=>{historico.unshift(child.val())});
-      return {from,to,posicao:p.val(),movimentos:movimentos.slice(0,500),limitado:movimentos.length>500,historico};
+      const extra={};
+      if(__LOCAL_TEST__&&conciliar&&env.GIRA_ATIVA==='true'){
+        extra.gira=await atual();
+        extra.fechamentos=[];
+        const ultimas=await deadline(get(query(ref(db,acct+'giras/historico'),
+          orderByChild('versao'),limitToLast(10))),3500);
+        ultimas.forEach(c=>{if(c.val().fase==='fechada')extra.fechamentos.unshift(c.val())});
+      }
+      if(__LOCAL_TEST__&&env.AGENDA_ATIVA==='true'){
+        const {config,estado,fase}=await agenda();
+        extra.agenda={...planejar(config,estado,fase,Date.now()),limite:config?.limite,erro:estado?.erro};
+      }
+      return {from,to,posicao:p.val(),movimentos:movimentos.slice(0,500),limitado:movimentos.length>500,historico,...extra};
     }
-    return await fn(token?{uid:auth.currentUser.uid,permissions,extrato,livro}:{
-      async reserve(id,autorUid,vinculo){
+    return await fn(token?{uid:auth.currentUser.uid,permissions,extrato,livro,atual}:{
+      agenda,
+      async reserve(id,autorUid,vinculo,reserva){
         try{
-          await deadline(set(ref(db,acct+'ultimaSonda'),{id,autorUid,instante:serverTimestamp(),...(vinculo?{vinculo}:{})}),3000);
+          const ultimaSonda={id,autorUid,instante:serverTimestamp(),...(vinculo?{vinculo}:{})};
+          if(reserva)await deadline(update(ref(db,acct),{ultimaSonda,'agenda/estado':reserva}),3000);
+          else await deadline(set(ref(db,acct+'ultimaSonda'),ultimaSonda),3000);
         }catch(err){
           if(denied(err))fail(429,'SONDA_INDISPONIVEL');
           throw err;
         }
       },
-      async publish(id,autorUid,batch,reason){
+      async publish(id,autorUid,batch,reason,ciclo){
         const changes={};
-        const evento={instante:serverTimestamp(),estado:batch?'ok':'erro',quantidade:batch?.rows.size||0};
+        if(ciclo)changes['agenda/estado']=ciclo;
+        const evento={instante:serverTimestamp(),estado:batch?'ok':'erro',quantidade:batch?.rows.size||0,origem:ciclo?.tipo||'manual'};
         if(batch){
           changes['extrato/posicao']={...batch.posicao,sucesso:serverTimestamp(),lote:id};
           for(const [key,row] of batch.rows)changes['extrato/movimentos/'+key]=row;

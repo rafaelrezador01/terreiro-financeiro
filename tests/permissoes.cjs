@@ -198,6 +198,14 @@ async function main(){
     await deny(conc,livro+'historico/t_1/ev/motivo','Alterado');
     assert.equal((await request(reader,livro+'fichas/t_1')).total,6500);
     console.log('OK · livro isolado, lote atômico, auditoria imutável, conflito e reversão protegida');
+    for(const u of [null,fresh,blocked,legacy,service,conc,boss,reader]){
+      for(const k of ['giras/atual','giras/historico/v_1','agenda/config','agenda/estado']){
+        await deny(u,account+k,entry);
+        await deny(u,account+k,null);
+      }
+      await deny(u,account+'giras/historico');
+      if(u!==boss&&u!==reader)await deny(u,account+'giras/atual');
+    }
     await banking(boss,true,true);
     await banking(reader,true);
     await banking(legacy,false);

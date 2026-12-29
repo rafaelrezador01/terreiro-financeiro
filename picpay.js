@@ -1,5 +1,6 @@
 import {tipos,fontes,elegivel,valorOriginal} from './conciliacao.mjs';
 import {sugerir} from './sugestoes.mjs';
+import {criarPainel} from './painel-gira.mjs';
 // Dados externos são inseridos exclusivamente como texto.
 const brl=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
 const date=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -47,6 +48,7 @@ export function montar(root,call,signal,demo=false,cadastro=()=>({})){
     </div>
     <div class="pp-composicao" hidden></div>
     <div class="pp-meta"></div>
+    <section class="pp-panel pp-gira" aria-label="Modo Gira e alertas" hidden></section>
     <div class="pp-panel">
       <div class="pp-heading"><h3>Movimentações</h3><span class="pp-range"></span></div>
       <div class="pp-filters">
@@ -70,6 +72,17 @@ export function montar(root,call,signal,demo=false,cadastro=()=>({})){
   const field=name=>$('[name="'+name+'"]');
   const update=$('.pp-update'),msg=$('.pp-msg'),pages=$('.pp-pages');
   if(demo)$('small').textContent='DEMONSTRAÇÃO • DADOS FICTÍCIOS';
+  const painelGira=criarPainel($('.pp-gira'),{node,money,when,demo,acao:async payload=>{
+    if(busy||signal.aborted)throw Error('REVISAR');
+    update.disabled=true;
+    try{
+      await call('gira',payload);
+      if(!signal.aborted)await load(false);
+    }catch(e){
+      if(e.blocked){data=null;card.replaceChildren(node('p','pp-msg','Acesso indisponível. Confira a sessão.'))}
+      throw e;
+    }finally{update.disabled=false}
+  }});
   function reset(){
     for(const key of ['q','state','direction','method','category','manual'])field(key).value='';
     field('from').value=data.from;field('to').value=data.to;
@@ -110,7 +123,7 @@ export function montar(root,call,signal,demo=false,cadastro=()=>({})){
       if(m.situacao){
         const btn=node('button','pp-open',m.situacao==='Pendente'&&m.estado==='POSTED'?'Conciliar':m.situacao+' ›');
         btn.type='button';
-        btn.onclick=()=>abrirManual(card,m,call,signal,cadastro,render,()=>{
+        btn.onclick=()=>abrirManual(card,m,call,signal,cadastro,()=>{render();if(data)painelGira(data)},()=>{
           data=null;card.replaceChildren(node('p','pp-msg','Acesso indisponível. Confira a sessão e as permissões.'));
         });
         right.append(btn);
@@ -158,8 +171,12 @@ export function montar(root,call,signal,demo=false,cadastro=()=>({})){
       input.value=old;if(input.selectedIndex<0)input.selectedIndex=0;
     }
     const log=$('.pp-log');log.replaceChildren();
-    for(const h of hist)log.append(node('p','',when(h.instante)+' · '+(h.estado==='ok'?h.quantidade+' movimentações consultadas':reasons[h.motivo]||'Falha ao consultar o extrato.')));
+    for(const h of hist){
+      const origem={conferencia:'Conferência diária',rotina:'Agendada',manual:'Manual'}[h.origem]||'Consulta';
+      log.append(node('p','',when(h.instante)+' · '+origem+' · '+(h.estado==='ok'?h.quantidade+' movimentações consultadas':reasons[h.motivo]||'Falha ao consultar o extrato.')));
+    }
     if(!hist.length)log.append(node('p','','Sem atualizações anteriores.'));
+    painelGira(data);
     if(first)reset();else{page=0;render()}
     msg.textContent=data.limitado?'Exibição parcial. Totais indisponíveis.':hist[0]?.estado==='erro'?reasons[hist[0].motivo]||'Última consulta falhou. Exibindo a última posição disponível.':p?'Última consulta concluída. Atualização manual.':'Use Atualizar extrato para iniciar a primeira consulta.';
   }

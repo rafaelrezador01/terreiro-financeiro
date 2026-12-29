@@ -31,6 +31,21 @@
 .pp label{font-weight:600;font-size:12px}
 .pp input,.pp select{display:block;width:100%;margin-top:4px;font-weight:400;font-size:14px}
 .pp-count{margin:10px 0}
+.pp-gira{margin-bottom:16px;overflow-wrap:anywhere}
+.pp-g-top,.pp-g-line{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.pp-g-top small{font-weight:700;letter-spacing:1.4px;color:var(--green)}
+.pp-g-top h3{margin-top:3px}
+.pp-g-agenda{display:grid;font-size:13px;color:var(--muted)}
+.pp-gira .pp-g-alert{padding:10px 14px;background:#fff6df;color:#75450f;border-radius:9px;font-size:13px}
+.pp-gira .pp-g-alert p{margin-top:5px}
+.pp-g-start,.pp-g-history{border-top:1px solid var(--line);padding-top:14px}
+.pp-g-summary,.pp-g-report{background:#f1f6f3;border-radius:12px;padding:14px;margin-top:16px}
+.pp-g-report h4,.pp-g-form h4{margin:18px 0 9px}
+.pp-g-line{padding:7px 0;border-bottom:1px solid #26432e16;font-size:13px}
+.pp-g-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
+.pp-gira label{display:block;margin-top:10px}
+.pp-gira button,.pp-gira .pp-warn:not(:empty){margin-top:10px}
+@media(max-width:580px){.pp-g-fields{grid-template-columns:1fr}.pp-gira button{width:100%}.pp-gira .pp-g-line button{width:auto}}
 .pp button.pp-open{font-size:13px;color:var(--green);background:#edf6ee;border:0;margin-top:6px;min-height:34px}
 .pp .pp-pending,.pp .pp-warn,.pp button.pp-danger{color:#91371d}
 .pp-manual{box-sizing:border-box;color:#203329;background:#fff;border:0;padding:clamp(15px,4vw,27px);width:min(94vw,540px);max-height:90dvh;margin:auto;border-radius:18px;overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
