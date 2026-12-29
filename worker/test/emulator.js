@@ -24,9 +24,11 @@ async function account(service=false){
     assert.ok(r.ok);return r.json();
   }
   const u=await post('signUp',credentials);
-  if(service)await post('update',{localId:u.localId,customAttributes:JSON.stringify({picpay_sync:true})},true);
+  if(service)await post('update',{localId:u.localId,customAttributes:JSON.stringify(
+    service==='manual'?{picpay_conciliar:true}:{picpay_sync:true})},true);
   return {...u,...credentials};
 }
+const conciliador=await account('manual');
 const item=randomUUID();
 const bankId=randomUUID();
 const banco=simular(item,bankId);
@@ -38,6 +40,7 @@ const options={
   modules:true,script:await bundle(true),compatibilityDate:config.compatibility_date,host:'127.0.0.1',ratelimits,
   bindings:{PICPAY_ATIVO:'true',SONDA_ATIVA:'true',EXTRATO_ATIVO:'true',MCP_ACCOUNT_ID:bankId,SYNC_UID:service.localId,
     SYNC_EMAIL:service.email,SYNC_PASSWORD:service.password,CONTA_INTERNA:'unica',
+    CONCILIACAO_ATIVA:'true',CONC_UID:conciliador.localId,CONC_EMAIL:conciliador.email,CONC_PASSWORD:conciliador.password,
     FIREBASE_WEB_API_KEY:'demo',MCP_ITEM_ID:item,MCP_TOKEN:randomUUID()},
   serviceBindings:{FAKE:async req=>{
     if(extrato)return banco.fetch(req);
@@ -49,10 +52,10 @@ const options={
   }}
 };
 let mf=new Miniflare(options);
-async function check(person,status,route='permissoes'){
+async function check(person,status,route='permissoes',payload={}){
   const r=await mf.dispatchFetch('https://local.invalid/v1/'+route,{method:'POST',headers:{
     Authorization:'Bearer '+person.idToken,'Content-Type':'application/json',Origin:'https://rafaelrezador01.github.io'
-  },body:'{}'});
+  },body:JSON.stringify(payload)});
   const result=await r.json();
   if(Array.isArray(status)){
     assert.ok(status.includes(r.status),route+' '+r.status+' '+result.erro);
@@ -64,13 +67,18 @@ async function check(person,status,route='permissoes'){
 let seeded=false;
 try{
   assert.equal(await fixture(''),null,'Emulador não está vazio');
-  const legacy={axe_financeiro:{lancamentos:{manual:{valor:65}}},app_banco:{transacoes:{ofx:{valor:65}}}};
+  const legacy={axe_financeiro:{
+    lancamentos:[{id:'manual',tipo:'receita',status:'confirmado',valor:65},
+      {id:'rifa',tipo:'receita',categoria:'Rifa',status:'confirmado',valor:20}],
+    mensalidades:[{id:'m1',valor:65,status:'pendente'},{id:'m2',valor:65,status:'pendente'}],
+    devedores:[{id:'d1',valor:15,status:'pendente'}]
+  },app_banco:{transacoes:{ofx:{valor:65}}}};
   await fixture('',{...legacy,usuarios_acessos:{
     [boss.localId]:{perfil:'supremo',ativo:true},
     [member.localId]:{perfil:'usuario',ativo:true,picpayAprovado:true},
     [inactive.localId]:{perfil:'usuario',ativo:false}
   },picpay:{
-    controle:{ativo:true,conta:'unica',sincronizador:service.localId,vinculo:await vinculo(bankId)},
+    controle:{ativo:true,conta:'unica',sincronizador:service.localId,conciliador:conciliador.localId,vinculo:await vinculo(bankId)},
     autorizacoes:{conciliar:true,desfazer:true,sincronizar:true}
   }});
   seeded=true;
@@ -168,6 +176,84 @@ try{
   for(let i=0;i<9;i++)await check(unknown,403);
   await check(unknown,429);
   console.log('OK · workerd + Auth + RTDB locais, autorização, revogação, trava e registro. Banco simulado.');
+  await mf.dispose();mf=new Miniflare(options);
+  const manual=(user,status,p)=>check(user,status,'conciliacao',p);
+  const baseManual='picpay/contas/unica/manual/';
+  const pix=id=>({id:'t_'+id,versao:0,valor:6500,instante:first.movimentos.find(m=>m.id==='t_'+id).instante,
+    sentido:'entrada',acao:'confirmar',motivo:'Comprovante fictício',itens:[{tipo:'mensalidades',alvo:'m1',limite:6500,centavos:6500}]});
+  const p1=pix('pix01'),p2=pix('pix02');
+  const abrir={id:p1.id,acao:'abrir'};
+  await manual(unknown,403,abrir);
+  await manual(member,403,p1);
+  await manual(service,403,p1);
+  assert.equal((await manual(tes,200,abrir)).podeDesfazer,false);
+  assert.equal((await manual(boss,200,{...abrir,acao:'consultar',tipo:'mensalidades',alvo:'m1'})).disponivel,6500);
+  const race=async (a,b)=>{
+    const res=await Promise.all([manual(tes,[200,409],a),manual(second,[200,409],b)]);
+    assert.deepEqual(res.slice().sort(),[200,409]);
+    return res[0]===200?a:b;
+  };
+  const winner=await race(p1,p2);
+  const other=winner===p1?p2:p1;
+  assert.equal(await fixture(baseManual+'fichas/'+other.id),null);
+  assert.equal(await fixture(baseManual+'historico/'+other.id),null);
+  assert.equal((await fixture(baseManual+'destinos/mensalidades_m1')).usado,6500);
+  const undo={...winner,versao:1,acao:'desfazer',itens:undefined};
+  await manual(tes,403,undo);
+  await manual(boss,200,undo);
+  assert.equal((await fixture(baseManual+'destinos/mensalidades_m1')).usado,0);
+  const a={...other,itens:[{tipo:'lancamentos',alvo:'manual',limite:6500,centavos:3000}]};
+  const b={...other,itens:[{...p1.itens[0],centavos:3000}]};
+  const partial=await race(a,b);
+  const result=await manual(boss,200,{acao:'abrir',id:partial.id});
+  assert.equal(result.situacao,'Parcial');assert.equal(result.restante,3500);
+  assert.equal(result.historico.length,1);
+  assert.equal(result.historico[0].autor,partial===a?tes.localId:second.localId);
+  await manual(boss,409,partial);
+  await mf.dispose();mf=new Miniflare(options);
+  const complete={...partial,versao:1,itens:[{...partial.itens[0],centavos:3500}]};
+  assert.equal((await manual(tes,200,complete)).situacao,'Conciliado');
+  const undoPartial={...undo,id:partial.id,versao:2};
+  const hist=(await manual(boss,200,{acao:'abrir',id:partial.id})).historico;
+  assert.equal(hist[0].antes.total,3000);assert.equal(hist[0].depois.total,6500);
+  assert.equal((await check(tes,200,'extrato')).movimentos.find(m=>m.id===partial.id).situacao,'Conciliado');
+  await manual(boss,200,undoPartial);
+  assert.equal((await fixture(baseManual+'destinos/'+partial.itens[0].tipo+'_'+partial.itens[0].alvo)).usado,0);
+  // A retirada da autorização do serviço recusa o lote inteiro.
+  const snapshot=await fixture(baseManual);
+  await fixture('picpay/controle/conciliador',null);
+  await manual(tes,409,{...winner,versao:2});
+  assert.deepEqual(await fixture(baseManual),snapshot);
+  await fixture('picpay/controle/conciliador',conciliador.localId);
+  await fixture('picpay/autorizacoes/conciliar',false);
+  await manual(tes,403,abrir);
+  for(const [path,original] of Object.entries(legacy))assert.deepEqual(await fixture(path),original);
+  console.log('OK · concorrência por item e por Pix, parcial, auditoria, reversão, recusa atômica e legado intacto');
+  await mf.dispose();mf=new Miniflare(options);
+  await fixture('picpay/autorizacoes/conciliar',true);
+  const source=await fixture('picpay/contas/unica/extrato/movimentos/t_pix01');
+  const inserir=async(id,centavos)=>{
+    await fixture('picpay/contas/unica/extrato/movimentos/'+id,{...source,centavos});
+    return {...p1,id,valor:centavos};
+  };
+  const cem=await inserir('t_cem',10000);
+  const div={...cem,itens:[p1.itens[0],{tipo:'devedores',alvo:'d1',limite:1500,centavos:1500},
+    {tipo:'lancamentos',alvo:'rifa',limite:2000,centavos:2000}]};
+  assert.equal((await manual(tes,200,div)).restante,0);
+  await manual(boss,200,{...cem,acao:'desfazer',versao:1,itens:undefined});
+  for(const k of ['mensalidades_m1','devedores_d1','lancamentos_rifa'])
+    assert.equal((await fixture(baseManual+'destinos/'+k)).usado,0);
+  const vinte=await inserir('t_vinte',2000);
+  await manual(tes,200,{...vinte,itens:[{...p1.itens[0],centavos:2000}]});
+  const sessenta=await inserir('t_sessenta',6000);
+  await manual(second,409,{...sessenta,itens:[{...p1.itens[0],centavos:4501}]});
+  await manual(second,200,{...sessenta,itens:[{...p1.itens[0],centavos:4500}]});
+  await manual(boss,200,{...vinte,acao:'desfazer',versao:1,itens:undefined});
+  assert.equal((await fixture(baseManual+'destinos/mensalidades_m1')).usado,4500);
+  assert.equal((await manual(second,200,{id:sessenta.id,acao:'abrir'})).restante,1500);
+  for(const [path,original] of Object.entries(legacy))assert.deepEqual(await fixture(path),original);
+  assert.deepEqual((await check(tes,200,'extrato')).posicao,updated.posicao);
+  console.log('OK · divisão em três, estorno completo, excedente e preservação do Pix posterior');
 }finally{
   if(seeded)await fixture('',null);
   await mf.dispose();

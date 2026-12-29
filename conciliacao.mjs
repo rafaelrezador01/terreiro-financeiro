@@ -1,0 +1,118 @@
+// Mesmo cálculo no Worker e na prévia offline. A autorização e a gravação
+// pertencem ao servidor. Nenhum valor monetário é aceito em ponto flutuante.
+import {fail} from './worker/src/errors.js';
+
+export const tipos={
+  lancamentos:'Vincular lançamento existente',mensalidades:'Mensalidade',
+  devedores:'Dívida ou cantina',doacao:'Doação com evidência',
+  receita:'Nova receita',despesa:'Nova despesa',
+  transferencia:'Transferência interna',estorno:'Estorno bancário'
+};
+export const fontes=['lancamentos','mensalidades','devedores'];
+const entrada=['mensalidades','devedores','doacao','receita'];
+const natural=n=>Number.isSafeInteger(n)&&n>=0;
+const chave=s=>typeof s==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(s);
+const simples=s=>typeof s==='string'&&s.trim().length>=3&&s.length<=140&&
+  !/[\x00-\x1f\x7f\u202a-\u202e]|[\w.+-]+@[\w.-]+|\d(?:[. /-]*\d){9,}/.test(s);
+const campos=(v,lista)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>lista.includes(k));
+function validar(ok){if(!ok)fail(400,'DADOS_INVALIDOS')}
+function conferir(ok){if(!ok)fail(409,'REVISAR')}
+export function valorOriginal(reg){
+  const match=/^(\d+)(?:\.(\d{1,2}))?$/.exec(String(reg?.valor));
+  const n=match?Number(match[1]+(match[2]||'').padEnd(2,'0')):0;
+  return natural(n)?n:0;
+}
+export function elegivel(tipo,reg,sentido){
+  if(!chave(reg?.id)||!valorOriginal(reg))return false;
+  if(tipo==='lancamentos')return reg.status==='confirmado'&&reg.tipo===(sentido==='entrada'?'receita':'despesa');
+  return sentido==='entrada'&&reg.status==='pendente'&&!reg.lancamentoId&&!reg.lancamentoPagamentoId;
+}
+export function resumo(m,f){
+  if(!f)return {situacao:'Pendente',restante:m.centavos,versao:0};
+  const mudou=f.instante!==m.instante||f.sentido!==m.sentido||f.valor!==m.centavos||m.estado!=='POSTED';
+  const revisar=mudou&&f.situacao!=='Revertido';
+  return {versao:f.versao,situacao:revisar?'Em análise':f.situacao,
+    restante:revisar?null:m.centavos-f.total};
+}
+
+async function lerDestino(io,tipo,id,sentido){
+  const [fonte,saldo]=await Promise.all([io.registro(tipo,id),io.destino(tipo+'_'+id)]);
+  conferir(fonte&&elegivel(tipo,fonte.reg,sentido)&&fonte.reg.id===id);
+  const limite=valorOriginal(fonte.reg);
+  if(saldo?.usado)conferir(saldo.limite===limite&&saldo.sentido===sentido);
+  return {saldo,limite,indice:fonte.indice,valorFonte:fonte.reg.valor};
+}
+
+// O adaptador lê somente o movimento selecionado, uma página do histórico
+// e os destinos escolhidos. A versão de cada um é conferida novamente no RTDB.
+export async function executar(io,p,autor,podeDesfazer){
+  validar(campos(p,['id','acao','versao','motivo','itens','antes','tipo','alvo','valor','instante','sentido']));
+  const {id,acao,versao,motivo}=p;
+  validar(typeof id==='string'&&/^t_[a-zA-Z0-9_-]{1,128}$/.test(id));
+  const [m,f]=await Promise.all([io.movimento(id),io.ficha(id)]);
+  conferir(m);
+  const atual=resumo(m,f);
+  if(acao==='abrir'){
+    validar(p.antes===undefined||natural(p.antes));
+    return {movimento:m,...atual,itens:f?.itens||[],podeDesfazer,
+      historico:await io.historico(id,Math.min(p.antes??Infinity,atual.versao+1))};
+  }
+  if(acao==='consultar'){
+    validar(fontes.includes(p.tipo)&&chave(p.alvo));
+    const {saldo,limite}=await lerDestino(io,p.tipo,p.alvo,m.sentido);
+    return {limite,disponivel:limite-(saldo?.usado||0)};
+  }
+  validar(['confirmar','ignorar','desfazer'].includes(acao)&&natural(versao)&&simples(motivo));
+  const desfazer=acao==='desfazer';
+  if(desfazer&&!podeDesfazer)fail(403,'ACESSO_NEGADO');
+  conferir(versao===atual.versao&&p.valor===m.centavos&&p.sentido===m.sentido&&p.instante===m.instante);
+  const anteriores=f?.itens||[];
+  if(desfazer)conferir(anteriores.length||f?.situacao==='Ignorado');
+  else conferir(m.estado==='POSTED'&&['Pendente','Revertido','Parcial'].includes(atual.situacao));
+  if(acao==='ignorar')conferir(!anteriores.length);
+  validar(acao==='confirmar'?Array.isArray(p.itens)&&p.itens.length>0&&p.itens.length+anteriores.length<=12:p.itens===undefined);
+  const itens=desfazer?[]:[...anteriores];
+  let total=desfazer?0:f?.total||0;
+  const alteracoes=new Map();
+  for(const i of desfazer?anteriores:p.itens||[]){
+    validar(campos(i,['tipo','centavos','alvo','detalhe','limite'])&&typeof i.tipo==='string'&&Object.hasOwn(tipos,i.tipo)&&
+      natural(i.centavos)&&i.centavos>0);
+    const {tipo,alvo,centavos,detalhe,limite}=i;
+    if(!desfazer){
+      validar(!entrada.includes(tipo)||m.sentido==='entrada');
+      validar(tipo!=='despesa'||m.sentido==='saida');
+      if(centavos>m.centavos-total)fail(409,'EXCEDE_PIX');
+      total+=centavos;
+    }
+    if(fontes.includes(tipo)){
+      validar(chave(alvo)&&natural(limite)&&limite>0&&detalhe===undefined);
+      const key=tipo+'_'+alvo;
+      const delta=alteracoes.get(key)||{tipo,alvo,limite,valor:0};
+      validar(limite===delta.limite);
+      delta.valor+=centavos;
+      alteracoes.set(key,delta);
+    }else validar(simples(detalhe)&&alvo===undefined&&limite===undefined);
+    if(!desfazer)itens.push(i);
+  }
+  const destinos={};
+  await Promise.all([...alteracoes].map(async ([key,{tipo,alvo,limite,valor}])=>{
+    // A reversão não exige que o cadastro antigo ainda exista. Subtrai
+    // apenas a parte deste Pix, inclusive após outros pagamentos do item.
+    const fonte=desfazer?{saldo:await io.destino(key)}:await lerDestino(io,tipo,alvo,m.sentido);
+    const {saldo}=fonte;
+    conferir((desfazer?saldo?.limite:fonte.limite)===limite);
+    const usado=saldo?.usado||0;
+    if(!desfazer&&valor>limite-usado)fail(409,'EXCEDE_ITEM');
+    conferir(!desfazer||valor<=usado);
+    destinos[key]={versao:(saldo?.versao||0)+1,tipo,alvo,limite,
+      usado:usado+(desfazer?-valor:valor),sentido:desfazer?saldo.sentido:m.sentido,
+      ...(!desfazer?{indice:fonte.indice,valorFonte:fonte.valorFonte}:{})};
+  }));
+  const situacao=desfazer?'Revertido':acao==='ignorar'?'Ignorado':total===m.centavos?'Conciliado':'Parcial';
+  const depois={versao:versao+1,valor:m.centavos,instante:m.instante,sentido:m.sentido,
+    situacao,total,...(itens.length?{itens}:{})};
+  const antes=f||{versao:0,situacao:'Pendente',total:0};
+  const evento={id,autor,acao,motivo:motivo.trim(),antes,depois,versao:depois.versao};
+  await io.gravar(evento,destinos);
+  return resumo(m,depois);
+}

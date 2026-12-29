@@ -31,6 +31,19 @@
 .pp label{font-weight:600;font-size:12px}
 .pp input,.pp select{display:block;width:100%;margin-top:4px;font-weight:400;font-size:14px}
 .pp-count{margin:10px 0}
+.pp button.pp-open{font-size:13px;color:var(--green);background:#edf6ee;border:0;margin-top:6px;min-height:34px}
+.pp .pp-pending,.pp .pp-warn,.pp button.pp-danger{color:#91371d}
+.pp-manual{box-sizing:border-box;color:#203329;background:#fff;border:0;padding:clamp(15px,4vw,27px);width:min(94vw,540px);max-height:90dvh;margin:auto;border-radius:18px;overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
+.pp-manual::backdrop{background:#0d241db0}
+.pp-manual label,.pp-ticket,.pp-rest,.pp-actions,.pp-manual .pp-warn:not(:empty){display:block;margin:14px 0}
+.pp-ticket{display:grid;gap:4px;background:#e8f2eb;border-radius:12px;padding:16px;color:var(--green)}
+.pp-ticket strong{font-size:24px}
+.pp-manual button{margin:4px 6px 0 0}
+.pp-manual .pp-note{margin:6px 0 12px}
+.pp-form{padding:1px 14px 14px;background:#f6f7f4;border-radius:12px}
+.pp-item,.pp-event{border-top:1px solid var(--line);padding:10px 0}
+.pp-item{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.pp-rest{color:var(--green);font-size:16px}
 .pp-row{display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;border-top:1px solid var(--line);padding:16px 0;overflow-wrap:anywhere}
 .pp-row i{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;font:600 19px system-ui}
 .pp-in i{color:#165e44;background:#e4f4eb}

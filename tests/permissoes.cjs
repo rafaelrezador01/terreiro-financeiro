@@ -30,7 +30,8 @@ async function authPost(op, payload, owner=false) {
 async function person(service=false) {
   const credentials = {email:randomUUID()+'@example.invalid', password:randomUUID(), returnSecureToken:true};
   const user = await authPost('signUp',credentials);
-  if(service) await authPost('update',{localId:user.localId,customAttributes:JSON.stringify({picpay_sync:true})},true);
+  if(service) await authPost('update',{localId:user.localId,customAttributes:JSON.stringify(
+    service==='manual'?{picpay_conciliar:true}:{picpay_sync:true})},true);
   return authPost('signInWithPassword',credentials);
 }
 async function request(user,path,body,method,params='',deny=false,headers={}) {
@@ -153,6 +154,42 @@ async function main(){
       await deny(u,'auditoria_financeiro');
       await banking(u,false);
     }
+    const conc=await person('manual');
+    await request(admin,'picpay/controle/conciliador',conc.localId);
+    await deny(conc,pathOf(conc),pending(conc));
+    await request(admin,pathOf(conc),{perfil:'supremo',ativo:true});
+    for(const target of ['axe_financeiro','app_banco',account+'saldo',checks+'conciliar']){
+      await deny(conc,target);
+      await deny(conc,target,true);
+    }
+    await request(admin,pathOf(conc),null);
+    const livro=account+'manual/';
+    for(const u of [null,fresh,blocked,legacy,service,conc,boss,reader]){
+      for(const k of ['fichas/t_1','destinos/mensalidades_m1','historico/t_1/evento']){
+        await deny(u,livro+k,entry);
+        await deny(u,livro+k,null);
+      }
+      await deny(u,livro+'historico/t_1');
+      await deny(u,livro+'fichas');
+      if(u!==boss&&u!==reader)await deny(u,livro+'fichas/t_1');
+    }
+    // Gravação de teste com saldo concorrente. Uma falha no último
+    // destino tem de rejeitar também a ficha e o evento válidos.
+    await request(admin,account+'extrato/movimentos/t_1',{...entry,estado:'POSTED'});
+    const depois={valor:6500,sentido:'entrada',instante:time,versao:1,total:6500,situacao:'Conciliado',
+      itens:[{tipo:'receita',detalhe:'Teste',centavos:6500}]};
+    const change={'fichas/t_1':{...depois,evento:'ev'},'historico/t_1/ev':{id:'t_1',versao:1,antes:{total:0},depois,
+      acao:'confirmar',autor:reader.localId,quando:{'.sv':'timestamp'},motivo:'Teste'}};
+    await deny(conc,livro,{...change,'destinos/mensalidades_m1':{id:'t_1',evento:'ev',versao:2,usado:6500}},'PATCH');
+    assert.equal(await request(admin,livro),null);
+    await deny(conc,livro,{'fichas/t_1':change['fichas/t_1']},'PATCH');
+    await deny(conc,livro,{...change,'historico/t_1/ev':{...change['historico/t_1/ev'],acao:'desfazer'}},'PATCH');
+    await request(conc,livro,change,'PATCH');
+    await deny(conc,livro,change,'PATCH');
+    await deny(conc,livro+'historico/t_1/ev',null);
+    await deny(conc,livro+'historico/t_1/ev/motivo','Alterado');
+    assert.equal((await request(reader,livro+'fichas/t_1')).total,6500);
+    console.log('OK · livro isolado, lote atômico, auditoria imutável, conflito e reversão protegida');
     await banking(boss,true,true);
     await banking(reader,true);
     await banking(legacy,false);

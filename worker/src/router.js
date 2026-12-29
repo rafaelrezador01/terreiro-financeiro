@@ -2,6 +2,8 @@ import {deadline,Failure,fail} from './errors.js';
 import {limitedJSON} from './http.js';
 import {checkConnection} from './mcp.js';
 import {importar,vinculo} from './extrato.js';
+import {executar} from '../../conciliacao.mjs';
+const manual=env=>__LOCAL_TEST__&&env.CONCILIACAO_ATIVA==='true';
 
 const origin='https://rafaelrezador01.github.io';
 const paths=['/v1/permissoes','/v1/verificar-conexao','/v1/extrato','/v1/atualizar-extrato'];
@@ -22,7 +24,8 @@ export function createWorker({session,send,wait=sleep}){
   return {async fetch(req,env){
     try{
       const url=new URL(req.url);
-      if(!paths.includes(url.pathname)||url.search)fail(404,'ROTA_INVALIDA');
+      const conciliar=url.pathname==='/v1/conciliacao';
+      if((!conciliar&&!paths.includes(url.pathname))||url.search)fail(404,'ROTA_INVALIDA');
       if(req.headers.get('Origin')!==origin)fail(403,'ORIGEM_INVALIDA');
       if(req.method==='OPTIONS')return reply(204);
       if(req.method!=='POST')fail(405,'METODO_INVALIDO');
@@ -31,9 +34,10 @@ export function createWorker({session,send,wait=sleep}){
       const token=/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*)$/.exec(req.headers.get('Authorization')||'')?.[1];
       if(!token||token.length>8192)fail(401,'SESSAO_INVALIDA');
       if(!env.FIREBASE_WEB_API_KEY)fail(503,'CONFIGURACAO');
-      if(Number(req.headers.get('Content-Length'))>256)fail(413,'TAMANHO');
-      const body=await deadline(limitedJSON(req,256,400,'CORPO_INVALIDO'),2000);
-      if(!body||Array.isArray(body)||typeof body!=='object'||Object.keys(body).length)fail(400,'CORPO_INVALIDO');
+      const max=conciliar?8192:256;
+      if(Number(req.headers.get('Content-Length'))>max)fail(413,'TAMANHO');
+      const body=await deadline(limitedJSON(req,max,400,'CORPO_INVALIDO'),2000);
+      if(!body||Array.isArray(body)||typeof body!=='object'||(!conciliar&&Object.keys(body).length))fail(400,'CORPO_INVALIDO');
       return await session(env,token,async user=>{
         await limit(env.POR_USUARIO,user.uid);
         if(!await user.permissions('sincronizar'))fail(403,'ACESSO_NEGADO');
@@ -42,10 +46,21 @@ export function createWorker({session,send,wait=sleep}){
           return reply(200,{sincronizar:true,conciliar,desfazer});
         }
         const atualizar=url.pathname===paths[3];
-        if(atualizar||url.pathname===paths[2]){
+        if(conciliar||atualizar||url.pathname===paths[2]){
           if(env.EXTRATO_ATIVO!=='true')fail(503,'EXTRATO_DESLIGADO');
           if(!/^[A-Za-z0-9_-]{1,64}$/.test(env.CONTA_INTERNA||''))fail(503,'CONFIGURACAO');
-          if(!atualizar)return reply(200,await user.extrato());
+          if(conciliar){
+            if(!manual(env))fail(503,'CONCILIACAO_DESLIGADA');
+            if(!await user.permissions('conciliar'))fail(403,'ACESSO_NEGADO');
+            const gravar=async(evento,destinos)=>{
+              const {CONC_UID:uid,CONC_EMAIL:email,CONC_PASSWORD:password}=env;
+              if(!uid||uid===env.SYNC_UID||!email||!password)fail(503,'CONFIGURACAO');
+              return session(env,null,service=>service.gravar(evento,destinos),{uid,email,password});
+            };
+            const podeDesfazer=await user.permissions('desfazer');
+            return reply(200,await executar({...user.livro,gravar},body,user.uid,podeDesfazer));
+          }
+          if(!atualizar)return reply(200,await user.extrato(manual(env)&&await user.permissions('conciliar')));
           // Remover a trava só depois de confirmar o formato real, com autorização.
           if(!__LOCAL_TEST__)fail(503,'CONTRATO_PENDENTE');
           if(!uuid.test(env.MCP_ACCOUNT_ID))fail(503,'CONFIGURACAO');

@@ -1,3 +1,4 @@
+import {tipos,fontes,elegivel,valorOriginal} from './conciliacao.mjs';
 // Dados externos são inseridos exclusivamente como texto.
 const brl=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
 const date=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -29,7 +30,7 @@ function node(tag,cls,content){
   if(content!==undefined)el.textContent=content;
   return el;
 }
-export function montar(root,call,signal,demo=false){
+export function montar(root,call,signal,demo=false,cadastro=()=>({})){
   let data,busy=false,page=0;
   const card=node('section','pp');
   card.setAttribute('aria-label','Extrato PicPay');
@@ -54,6 +55,7 @@ export function montar(root,call,signal,demo=false){
         <label>Forma<select name="method"></select></label>
         <label>Categoria<select name="category"></select></label>
         <label>Situação bancária<select name="state"><option value="">Todas</option><option value="POSTED">Confirmada</option><option value="PENDING">Pendente</option><option value="REVERSED">Estornada</option></select></label>
+        <label hidden>Conciliação<select name="manual"><option value="">Todas</option><option>Pendente</option><option>Parcial</option><option>Conciliado</option><option>Ignorado</option><option>Revertido</option><option>Em análise</option></select></label>
         <button type="button" class="pp-clear">Limpar filtros</button>
       </div>
       <div class="pp-count" aria-live="polite"></div>
@@ -61,14 +63,14 @@ export function montar(root,call,signal,demo=false){
       <div class="pp-pages"><button type="button">Anterior</button><span></span><button type="button">Próxima</button></div>
     </div>
     <details class="pp-panel"><summary>Histórico das últimas atualizações</summary><div class="pp-log"></div></details>
-    <p class="pp-note">O extrato não cria lançamentos. A conciliação e o cálculo da diferença de saldo ainda não estão ativos. Horários de São Paulo.</p>`;
+    <p class="pp-note">A importação não cria lançamentos. A diferença aguarda saldo de abertura e data de corte. Horários de São Paulo.</p>`;
   root.replaceChildren(card);
   const $=s=>card.querySelector(s);
   const field=name=>$('[name="'+name+'"]');
   const update=$('.pp-update'),msg=$('.pp-msg'),pages=$('.pp-pages');
   if(demo)$('small').textContent='DEMONSTRAÇÃO • DADOS FICTÍCIOS';
   function reset(){
-    for(const key of ['q','state','direction','method','category'])field(key).value='';
+    for(const key of ['q','state','direction','method','category','manual'])field(key).value='';
     field('from').value=data.from;field('to').value=data.to;
     page=0;render();
   }
@@ -80,12 +82,19 @@ export function montar(root,call,signal,demo=false){
       const d=day.format(m.instante);
       return (!from||d>=from)&&(!to||d<=to)&&
         (!field('state').value||field('state').value===m.estado)&&
+        (!field('manual').value||field('manual').value===m.situacao)&&
         (!field('method').value||field('method').value===m.forma)&&
         (!field('category').value||field('category').value===m.categoria)&&
         (!field('direction').value||field('direction').value===m.sentido)&&
         (!q||text([m.nome,m.descricao,money(m.centavos), (m.centavos/100).toFixed(2)].join(' ')).includes(q));
     });
-    $('.pp-count').textContent=matches.length+' de '+data.movimentos.length+' movimentações';
+    const manual=data.movimentos.some(m=>m.situacao);
+    field('manual').parentElement.hidden=!manual;
+    if(page*20>=matches.length)page=0;
+    const counts={};
+    if(manual)for(const m of matches)counts[m.situacao]=(counts[m.situacao]||0)+1;
+    $('.pp-count').textContent=[matches.length+' de '+data.movimentos.length+' movimentações',
+      ...Object.entries(counts).map(([s,n])=>s+' ('+n+')')].join(' · ');
     const rows=$('.pp-rows');
     rows.replaceChildren();
     if(!matches.length)rows.append(node('p','pp-empty',from&&to&&from>to?'A data inicial deve vir antes da final.':data.movimentos.length?'Nenhum resultado para estes filtros.':'Nenhuma movimentação disponível neste período.'));
@@ -97,6 +106,15 @@ export function montar(root,call,signal,demo=false){
         node('span','',[when(m.instante),m.forma,m.categoria].filter(Boolean).join(' · ')));
       if(m.nome&&m.descricao)left.append(node('span','',m.descricao));
       right.append(node('b','',(incoming?'+ ':'− ')+money(m.centavos)),node('span','',status[m.estado]||'Em análise'));
+      if(m.situacao){
+        const btn=node('button','pp-open',m.situacao==='Pendente'&&m.estado==='POSTED'?'Conciliar':m.situacao+' ›');
+        btn.type='button';
+        btn.onclick=()=>abrirManual(card,m,call,signal,cadastro,render,()=>{
+          data=null;card.replaceChildren(node('p','pp-msg','Acesso indisponível. Confira a sessão e as permissões.'));
+        });
+        right.append(btn);
+        if(m.situacao==='Parcial')left.append(node('span','pp-pending','Restam '+money(m.restante)));
+      }
       row.append(node('i','',incoming?'↙':'↗'),left,right);rows.append(row);
     }
     pages.hidden=matches.length<=20;
@@ -171,4 +189,189 @@ export function montar(root,call,signal,demo=false){
   pages.firstElementChild.onclick=()=>{page--;render()};
   pages.lastElementChild.onclick=()=>{page++;render()};
   return load(false);
+}
+
+function abrirManual(card,row,call,signal,cadastro,render,bloquear){
+  if(card.querySelector('dialog'))return;
+  const id=row.id;
+  const dialog=node('dialog','pp-manual'),area=node('div'),notice=node('p','pp-warn');
+  const title=node('div','pp-heading');
+  dialog.setAttribute('aria-label','Conciliação manual');
+  notice.setAttribute('role','status');
+  function botao(label,fn,cls=''){
+    const el=node('button',cls,label);
+    el.type='button';el.onclick=fn;return el;
+  }
+  function campo(label,el){
+    const wrap=node('label','',label);wrap.append(el);return wrap;
+  }
+  function fechar(){dialog.remove()}
+  const close=botao('Fechar',fechar);
+  title.append(node('h3','','Conciliação manual'),close);
+  dialog.append(title,area,notice);
+  card.append(dialog);
+  dialog.oncancel=e=>{if(close.disabled)e.preventDefault();else fechar()};
+  if(dialog.showModal)dialog.showModal();else dialog.open=true;
+  const errors={
+    REVISAR:'Os valores, a situação ou o acesso mudaram. Reabra a movimentação e confira o histórico.',
+    EXCEDE_ITEM:'A distribuição supera o saldo do item. Confira o valor ainda disponível.',
+    EXCEDE_PIX:'O total supera o valor disponível deste movimento.',
+    LIMITE:'Limite de consultas atingido. Aguarde um minuto e confira o histórico.',
+    DADOS_INVALIDOS:'Revise os campos. Evite documentos, telefones e e-mails. Use até 12 parcelas por movimento.'
+  };
+  function avisar(s){notice.textContent=s;notice.scrollIntoView?.({block:'nearest'})}
+  async function solicitar(p){
+    if(signal.aborted||close.disabled)return;
+    close.disabled=true;area.inert=true;notice.textContent='Aguarde…';
+    try{
+      const value=await call('conciliacao',{id,...p});
+      notice.textContent='';
+      if(!signal.aborted&&dialog.isConnected)return value;
+    }catch(e){
+      if(signal.aborted)return;
+      if(e.blocked){fechar();bloquear();return}
+      avisar(errors[e.message]||'Não foi possível confirmar a operação. Reabra o histórico antes de repetir.');
+    }finally{area.inert=false;close.disabled=false}
+  }
+  function nome(tipo,reg){
+    const db=cadastro();
+    if(!reg)return 'Registro indisponível';
+    if(tipo==='mensalidades'){
+      const pessoa=db.trabalhadores?.find(t=>t.id===reg.trabalhadorId);
+      return [pessoa?.nome||reg.trabalhadorId,reg.mes+'/'+reg.ano].join(' · ');
+    }
+    if(tipo==='devedores')return [reg.origem,reg.nome,reg.dataDivida].filter(Boolean).join(' · ');
+    return [reg.categoria,reg.descricao,reg.data].filter(Boolean).join(' · ');
+  }
+  function descricao(i){
+    const reg=i.alvo&&cadastro()[i.tipo]?.find(r=>r?.id===i.alvo);
+    return [tipos[i.tipo],i.alvo?nome(i.tipo,reg)+' (#'+i.alvo+')':i.detalhe,money(i.centavos)].join(' · ');
+  }
+  async function abrir(){
+    const f=await solicitar({acao:'abrir'});
+    if(!f)return;
+    const m=f.movimento;
+    Object.assign(row,m,{situacao:f.situacao,restante:f.restante,versao:f.versao});
+    render();
+    area.replaceChildren();
+    const cab=node('div','pp-ticket');
+    cab.append(node('strong','',(m.sentido==='entrada'?'+ ':'− ')+money(m.centavos)),
+      node('b','',m.nome||m.descricao||'Sem identificação'),
+      node('span','',[when(m.instante),m.forma,status[m.estado],f.situacao].join(' · ')),
+      node('small','',id));
+    area.append(cab,node('p','pp-note','Simulação no PicPay. As baixas e os novos lançamentos ficam separados dos módulos originais.'));
+    for(const i of f.itens)area.append(node('p','pp-item',descricao(i)));
+    const pode=m.estado==='POSTED'&&['Pendente','Parcial','Revertido'].includes(f.situacao);
+    const draft=[],list=node('div'),acoes=node('div','pp-actions'),editor=node('div'),review=node('div');
+    const resto=()=>f.restante-draft.reduce((s,i)=>s+i.centavos,0);
+    const motivo=node('input');motivo.maxLength=140;motivo.placeholder='Ex. comprovante conferido, sem dados pessoais';
+    const salvar=botao('Revisar divisão',()=>revisar('confirmar'),'pp-update');
+    const ignorar=botao('Ignorar',()=>revisar('ignorar'));
+    function desenhar(){
+      list.replaceChildren();
+      for(const [n,i] of draft.entries()){
+        const linha=node('div','pp-item');
+        linha.append(node('span','',descricao(i)),botao('Remover',()=>{draft.splice(n,1);desenhar()}));
+        list.append(linha);
+      }
+      list.append(node('b','pp-rest','Pendente de classificação · '+money(resto())));
+      salvar.disabled=!draft.length;ignorar.disabled=!!draft.length;
+    }
+    const desfazer=f.podeDesfazer&&(f.itens.length||f.situacao==='Ignorado');
+    const form=node('div','pp-form');
+    if(pode){
+      const tipo=node('select'),alvo=node('select'),detalhe=node('input'),valor=node('input');
+      tipo.name='tipo';alvo.name='alvo';valor.name='valor';valor.inputMode='decimal';valor.placeholder='0,00';
+      detalhe.name='detalhe';detalhe.maxLength=140;
+      for(const [k,label] of Object.entries(tipos)){
+        if(m.sentido==='entrada'?k!=='despesa':['lancamentos','despesa','estorno','transferencia'].includes(k))
+          tipo.add(new Option(label,k));
+      }
+      const find=()=>cadastro()[tipo.value]?.find(r=>r?.id===alvo.value);
+      const info=node('p','pp-note');
+      const consultar=botao('Ver saldo do item',async()=>{
+        if(!find())return avisar('Escolha um registro.');
+        const d=await solicitar({acao:'consultar',tipo:tipo.value,alvo:alvo.value});
+        if(d)info.textContent='Restante antes desta divisão · '+money(d.disponivel);
+      });
+      const source=campo('Registro original',alvo),detail=campo('Descrição ou evidência',detalhe);
+      function escolher(){
+        const k=tipo.value,isFonte=fontes.includes(k);
+        source.hidden=consultar.hidden=!isFonte;detail.hidden=isFonte;
+        detalhe.value='';valor.value='';
+        detalhe.placeholder=k==='doacao'?'Informe a evidência da doação':'Categoria e referência, sem dados pessoais';
+        alvo.replaceChildren(new Option('Selecione…',''));
+        if(isFonte)for(const reg of cadastro()[k]||[]){
+          if(elegivel(k,reg,m.sentido))alvo.add(new Option(nome(k,reg)+' · '+money(valorOriginal(reg))+' · #'+reg.id,reg.id));
+        }
+        info.textContent=isFonte?(alvo.length===1?'Nenhum registro elegível.':k==='lancamentos'?'Inclui rifas e baixas já lançadas. O vínculo não cria outra receita.':'Confira a pendência e eventuais pagamentos anteriores.'):'Registre apenas uma classificação comprovada.';
+      }
+      tipo.onchange=escolher;alvo.onchange=()=>{info.textContent='';valor.value=''};escolher();
+      function adicionar(){
+        const v=/^(\d{1,14})(?:[,.](\d{1,2}))?$/.exec(valor.value.trim());
+        const centavos=v?Number(v[1]+(v[2]||'').padEnd(2,'0')):0;
+        if(!centavos||centavos>resto())return avisar('Informe um valor positivo até '+money(resto())+'.');
+        if(draft.length+f.itens.length>=12)return avisar('Limite de 12 parcelas por movimento.');
+        const i={tipo:tipo.value,centavos};
+        if(fontes.includes(i.tipo)){
+          if(!find())return avisar('Escolha um registro.');
+          i.alvo=alvo.value;i.limite=valorOriginal(find());
+          const soma=[...draft,...f.itens].filter(x=>x.tipo===i.tipo&&x.alvo===i.alvo).reduce((s,x)=>s+x.centavos,0);
+          if(soma+centavos>i.limite)return avisar('Valor acima do total do registro.');
+        }else{
+          i.detalhe=detalhe.value.trim();
+          if(i.detalhe.length<3)return avisar('Informe uma descrição ou evidência.');
+        }
+        draft.push(i);valor.value='';detalhe.value='';notice.textContent='';desenhar();
+      }
+      form.append(campo('Destino',tipo),source,detail,info,consultar,campo('Valor em reais',valor),botao('Adicionar à divisão',adicionar));
+      desenhar();
+      editor.append(list,form);
+      acoes.append(salvar);
+      if(!f.itens.length)acoes.append(ignorar);
+      acoes.append(botao('Deixar pendente',fechar));
+    }else if(f.situacao==='Em análise')editor.append(node('p','pp-warn','O banco alterou o movimento. O Supremo deve revisar os vínculos.'));
+    if(desfazer)acoes.append(botao('Desfazer conciliação',()=>revisar('desfazer'),'pp-danger'));
+    if(pode||desfazer)editor.append(campo('Justificativa obrigatória',motivo),acoes);
+    area.append(editor,review);
+    function revisar(acao){
+      if(motivo.value.trim().length<3)return avisar('Informe uma justificativa antes de continuar.');
+      notice.textContent='';editor.hidden=true;review.replaceChildren();
+      const frase=acao==='confirmar'?'Confirmar a distribuição?':acao==='desfazer'?'Desfazer todos os vínculos deste movimento e restaurar as pendências?':'Ignorar este movimento? Ele continuará contando no saldo bancário.';
+      review.append(node('h4','',frase),node('p','',motivo.value));
+      if(acao==='confirmar'){
+        for(const i of draft)review.append(node('p','pp-item',descricao(i)));
+        review.append(node('b','pp-rest','Restará '+money(resto())));
+      }
+      const btn=botao('Confirmar',async()=>{
+        const result=await solicitar({acao,versao:f.versao,valor:m.centavos,instante:m.instante,sentido:m.sentido,
+          motivo:motivo.value,...(acao==='confirmar'?{itens:draft}:{})});
+        if(!result)return;
+        Object.assign(row,result);render();fechar();
+        card.querySelector('.pp-msg').textContent='Registro salvo · '+result.situacao+' · '+money(result.restante)+' sem distribuição.';
+      },'pp-update');
+      review.append(btn,botao('Voltar',()=>{review.replaceChildren();editor.hidden=false}));
+    }
+    const hist=node('details'),mais=botao('Ver anteriores',async()=>{
+      const next=await solicitar({acao:'abrir',antes:cursor});
+      if(next)pagina(next.historico);
+    });
+    let cursor;
+    hist.append(node('summary','','Histórico de conciliação'));
+    function pagina(eventos){
+      mais.remove();
+      for(const e of eventos){
+        const box=node('div','pp-event');
+        box.append(node('b','',when(e.quando)+' · '+e.acao+' · revisão '+e.versao),
+          node('p','',e.antes.situacao+' ('+money(e.antes.total)+') → '+e.depois.situacao+' ('+money(e.depois.total)+')'),
+          node('p','',e.motivo),node('small','','Usuário · '+e.autor));
+        for(const i of e.depois.itens||[])box.append(node('p','',descricao(i)));
+        hist.append(box);cursor=e.versao;
+      }
+      if(eventos.length===10&&cursor>1)hist.append(mais);
+    }
+    pagina(f.historico);
+    if(f.historico.length)area.append(hist);
+  }
+  abrir();
 }

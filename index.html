@@ -1123,20 +1123,20 @@ async function abrirPicPay(){
     }
     const {montar}=await import('./picpay.js');
     if(signal.aborted)return;
-    const call=path=>picPay.executar(async stop=>{
+    const call=(path,payload={})=>picPay.executar(async stop=>{
       if(!user||firebaseAuth.currentUser!==user||!podeVerPicPay())throw Object.assign(Error(),{blocked:true});
       const token=await user.getIdToken();
       const response=await fetch(origem.origin+'/v1/'+path,{
         method:'POST',redirect:'error',credentials:'omit',cache:'no-store',
         signal:AbortSignal.any([signal,stop,AbortSignal.timeout(58000)]),
-        headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}'
+        headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(payload)
       });
       if(response.status===401||response.status===403)throw Object.assign(Error(),{blocked:true});
       const body=await response.json();
       if(!response.ok)throw Object.assign(Error(body.erro),{blocked:['DESLIGADO','EXTRATO_DESLIGADO'].includes(body.erro)});
       return body;
     });
-    await montar(root,call,signal);
+    await montar(root,call,signal,false,()=>db);
   }catch{if(!signal.aborted)root.textContent='Extrato indisponível. Os demais módulos continuam disponíveis.';}
 }
 const firebaseApp=initializeApp(firebaseConfig);

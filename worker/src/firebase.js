@@ -1,6 +1,8 @@
 import {initializeApp,initializeServerApp,deleteApp,setLogLevel} from '@firebase/app';
 import {initializeAuth,inMemoryPersistence,connectAuthEmulator,signInWithEmailAndPassword} from '@firebase/auth';
 import {getDatabase,connectDatabaseEmulator,forceWebSockets,ref,get,set,update,serverTimestamp,goOffline,query,orderByChild,startAt,endBefore,limitToLast} from '@firebase/database';
+import {equalTo,limitToFirst} from '@firebase/database';
+import {resumo} from '../../conciliacao.mjs';
 import {intervalo} from './extrato.js';
 import {deadline,fail} from './errors.js';
 
@@ -9,7 +11,7 @@ forceWebSockets();
 const project=__LOCAL_TEST__?'demo-tuluca':'tuluca---financeiro';
 const databaseURL='https://'+project+'-default-rtdb.firebaseio.com';
 function denied(err){return /permission.denied/i.test(String(err?.code)+' '+String(err?.message))}
-export async function session(env,token,fn){
+export async function session(env,token,fn,conciliador){
   const scope=crypto.randomUUID();
   const options={projectId:project,apiKey:env.FIREBASE_WEB_API_KEY,databaseURL,requestScope:scope};
   // Isolar caches e conexões de cada solicitação, mesmo com logins simultâneos.
@@ -28,8 +30,9 @@ export async function session(env,token,fn){
       await deadline(auth.authStateReady(),4000);
       if(!auth.currentUser)fail(401,'SESSAO_INVALIDA');
     }else{
-      await deadline(signInWithEmailAndPassword(auth,env.SYNC_EMAIL,env.SYNC_PASSWORD),4000);
-      if(auth.currentUser?.uid!==env.SYNC_UID)fail(503,'SERVICO_INVALIDO');
+      const cred=conciliador||{email:env.SYNC_EMAIL,password:env.SYNC_PASSWORD,uid:env.SYNC_UID};
+      await deadline(signInWithEmailAndPassword(auth,cred.email,cred.password),4000);
+      if(auth.currentUser?.uid!==cred.uid)fail(503,'SERVICO_INVALIDO');
     }
     db=getDatabase(app);
     if(__LOCAL_TEST__)connectDatabaseEmulator(db,'127.0.0.1',19104);
@@ -40,20 +43,58 @@ export async function session(env,token,fn){
         return result.val()===true;
       }catch(err){if(denied(err))return false;throw err}
     };
-    async function extrato(){
+    const manual=acct+'manual/';
+    const ler=async path=>(await deadline(get(ref(db,acct+path)),3500)).val();
+    const livro={
+      movimento:id=>ler('extrato/movimentos/'+id),
+      ficha:id=>ler('manual/fichas/'+id),
+      destino:key=>ler('manual/destinos/'+key),
+      async registro(tipo,id){
+        const snap=await deadline(get(query(ref(db,'axe_financeiro/'+tipo),
+          orderByChild('id'),equalTo(id),limitToFirst(2))),3500);
+        if(snap.size!==1)return null;
+        let result;
+        snap.forEach(c=>{result={reg:c.val(),indice:c.key}});
+        return result;
+      },
+      async historico(id,antes){
+        const snap=await deadline(get(query(ref(db,manual+'historico/'+id),
+          orderByChild('versao'),endBefore(antes),limitToLast(10))),3500);
+        const eventos=[];
+        snap.forEach(c=>{eventos.unshift(c.val())});
+        return eventos;
+      }
+    };
+    if(conciliador)return await fn({
+      async gravar(evento,destinos){
+        const ev=crypto.randomUUID(),{id,depois}=evento;
+        const changes={
+          ['fichas/'+id]:{...depois,evento:ev},
+          ['historico/'+id+'/'+ev]:{...evento,quando:serverTimestamp()}
+        };
+        for(const [key,saldo] of Object.entries(destinos))changes['destinos/'+key]={...saldo,id,evento:ev};
+        try{await deadline(update(ref(db,manual),changes),6000)}
+        catch(err){if(denied(err))fail(409,'REVISAR');throw err}
+      }
+    });
+    async function extrato(conciliar){
       const {inicio,fim,from,to}=intervalo();
       const root=acct+'extrato/';
-      const [p,m,h]=await deadline(Promise.all([
+      const [p,m,h,fichas]=await deadline(Promise.all([
         get(ref(db,root+'posicao')),
         get(query(ref(db,root+'movimentos'),orderByChild('instante'),startAt(inicio),endBefore(fim),limitToLast(501))),
-        get(query(ref(db,root+'historico'),orderByChild('instante'),limitToLast(10)))
+        get(query(ref(db,root+'historico'),orderByChild('instante'),limitToLast(10))),
+        conciliar?get(query(ref(db,manual+'fichas'),orderByChild('instante'),startAt(inicio),endBefore(fim),limitToLast(501))):null
       ]),6000);
       const movimentos=[],historico=[];
-      m.forEach(child=>{movimentos.unshift(child.val())});
+      m.forEach(child=>{
+        const row=child.val(),id=child.key;
+        movimentos.unshift({...row,id,...(conciliar?resumo(row,fichas.child(id).val()):{})});
+      });
       h.forEach(child=>{historico.unshift(child.val())});
       return {from,to,posicao:p.val(),movimentos:movimentos.slice(0,500),limitado:movimentos.length>500,historico};
     }
-    return await fn(token?{uid:auth.currentUser.uid,permissions,extrato}:{
+    return await fn(token?{uid:auth.currentUser.uid,permissions,extrato,livro}:{
       async reserve(id,autorUid,vinculo){
         try{
           await deadline(set(ref(db,acct+'ultimaSonda'),{id,autorUid,instante:serverTimestamp(),...(vinculo?{vinculo}:{})}),3000);
