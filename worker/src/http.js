@@ -4,7 +4,7 @@ export async function limitedJSON(input,max,status,code){
   if(!/^application\/json(?:\s*;|$)/i.test(input.headers.get('Content-Type')||'')||
     Number(input.headers.get('Content-Length'))>max||!input.body)fail(status,code);
   const reader=input.body.getReader();
-  const decoder=new TextDecoder('utf-8',{fatal:true});
+  const decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:false});
   let size=0,body='';
   try{
     for(;;){
