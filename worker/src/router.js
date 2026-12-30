@@ -8,6 +8,25 @@ const manual=env=>__LOCAL_TEST__&&env.CONCILIACAO_ATIVA==='true';
 
 const origin='https://rafaelrezador01.github.io';
 const paths=['/v1/permissoes','/v1/verificar-conexao','/v1/extrato','/v1/atualizar-extrato'];
+const rotaPainel='/v1/painel-picpay';
+async function lerPainel(binding,user){
+  const r=await deadline(binding.consultarPainel(),14000);
+  if(!await user.permissions('sincronizar'))fail(403,'ACESSO_NEGADO');
+  if(r?.estado==='ALERTA_PROVEDOR')return reply(200,{estado:'ALERTA_PROVEDOR'});
+  if(r?.estado==='LIMITE')fail(429,'MCP_LIMITE');
+  if(r?.estado==='DESLIGADO')fail(503,'DESLIGADO');
+  const dia=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\d$/.test(s);
+  if(r?.estado!=='AMOSTRA'||!dia(r.from)||!dia(r.to)||!Number.isSafeInteger(r.saldo)||
+     !Number.isSafeInteger(r.posicao)||!Number.isSafeInteger(r.consultado)||
+     !Array.isArray(r.movimentos)||r.movimentos.length>5)fail(502,'MCP_FORMATO');
+  const movimentos=r.movimentos.map(m=>{
+    if(!Number.isSafeInteger(m?.instante)||!Number.isSafeInteger(m.valor)||
+      !['POSTED','REVERSED','PENDING'].includes(m.estado))fail(502,'MCP_FORMATO');
+    return {instante:m.instante,valor:m.valor,estado:m.estado};
+  });
+  return reply(200,{estado:'AMOSTRA',from:r.from,to:r.to,consultado:r.consultado,
+    posicao:r.posicao,saldo:r.saldo,movimentos});
+}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function reply(status,data){
@@ -27,11 +46,17 @@ export function createWorker({session,send,wait=sleep}){
       const url=new URL(req.url);
       const gira=url.pathname==='/v1/gira';
       const conciliar=gira||url.pathname==='/v1/conciliacao';
-      if((!conciliar&&!paths.includes(url.pathname))||url.search)fail(404,'ROTA_INVALIDA');
+      const painel=url.pathname===rotaPainel;
+      if((!painel&&!conciliar&&!paths.includes(url.pathname))||url.search)fail(404,'ROTA_INVALIDA');
       if(req.headers.get('Origin')!==origin)fail(403,'ORIGEM_INVALIDA');
       if(req.method==='OPTIONS')return reply(204);
       if(req.method!=='POST')fail(405,'METODO_INVALIDO');
       if(env.PICPAY_ATIVO!=='true')fail(503,'DESLIGADO');
+      // Uma ponte de consulta não pode chamar o fluxo legado, gravar ou sondar conexões.
+      if(painel||env.PICPAY_LEITURA||env.PICPAY_PAINEL_ATIVO==='true'){
+        if(!painel||env.PICPAY_PAINEL_ATIVO!=='true'||env.EXTRATO_ATIVO!=='true'||
+           !env.PICPAY_LEITURA)fail(503,'DESLIGADO');
+      }
       await limit(env.POR_IP,req.headers.get('CF-Connecting-IP')||'sem-ip');
       const token=/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*)$/.exec(req.headers.get('Authorization')||'')?.[1];
       if(!token||token.length>8192)fail(401,'SESSAO_INVALIDA');
@@ -43,6 +68,7 @@ export function createWorker({session,send,wait=sleep}){
       return await session(env,token,async user=>{
         await limit(env.POR_USUARIO,user.uid);
         if(!await user.permissions('sincronizar'))fail(403,'ACESSO_NEGADO');
+        if(painel)return lerPainel(env.PICPAY_LEITURA,user);
         if(url.pathname===paths[0]){
           const [conciliar,desfazer]=await Promise.all(['conciliar','desfazer'].map(user.permissions));
           return reply(200,{sincronizar:true,conciliar,desfazer});

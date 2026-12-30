@@ -1082,6 +1082,7 @@ const firebaseConfig={
 
 // Integração externa opcional. A importação local OFX/CSV é independente.
 const configPicPay = Object.freeze({ ativa: false, origemWorker: '' });
+const picPaySomenteLeitura = true;
 function criarControlePicPay(config) {
   let ativo = config?.ativa === true;
   const cancelamento = new AbortController();
@@ -1123,11 +1124,13 @@ async function abrirPicPay(){
       css.id='picpay-estilos';css.rel='stylesheet';css.href='./picpay.css';
       document.head.append(css);
     }
-    const {montar}=await import('./picpay.js');
+    const {montar,montarConsulta}=await import('./picpay.js');
     if(signal.aborted)return;
     const call=(path,payload={})=>picPay.executar(async stop=>{
+      if(picPaySomenteLeitura&&path!=='painel-picpay')throw Error('DESLIGADO');
       if(!user||firebaseAuth.currentUser!==user||!podeVerPicPay())throw Object.assign(Error(),{blocked:true});
       const token=await user.getIdToken();
+      if(firebaseAuth.currentUser!==user||!podeVerPicPay())throw Object.assign(Error(),{blocked:true});
       const response=await fetch(origem.origin+'/v1/'+path,{
         method:'POST',redirect:'error',credentials:'omit',cache:'no-store',
         signal:AbortSignal.any([signal,stop,AbortSignal.timeout(58000)]),
@@ -1135,10 +1138,12 @@ async function abrirPicPay(){
       });
       if(response.status===401||response.status===403)throw Object.assign(Error(),{blocked:true});
       const body=await response.json();
+      if(firebaseAuth.currentUser!==user||!podeVerPicPay())throw Object.assign(Error(),{blocked:true});
       if(!response.ok)throw Object.assign(Error(body.erro),{blocked:['DESLIGADO','EXTRATO_DESLIGADO'].includes(body.erro)});
       return body;
     });
-    await montar(root,call,signal,false,()=>normalizarDB(baseFinanceira));
+    if(picPaySomenteLeitura)montarConsulta(root,call,signal);
+    else await montar(root,call,signal,false,()=>normalizarDB(baseFinanceira));
   }catch{if(!signal.aborted)root.textContent='Extrato indisponível. Os demais módulos continuam disponíveis.';}
 }
 const firebaseApp=initializeApp(firebaseConfig);

@@ -3,6 +3,8 @@ import {Miniflare} from 'miniflare';
 import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {bundle} from '../build.js';
+import {build} from 'esbuild';
+import {fileURLToPath} from 'node:url';
 import {simular} from './banco-ficticio.js';
 import {vinculo} from '../src/extrato.js';
 import {readFileSync} from 'node:fs';
@@ -66,6 +68,57 @@ async function check(person,status,route='permissoes',payload={}){
   return result;
 }
 let seeded=false;
+async function testarPainel(){
+  const original=mf,antes=await fixture('');
+  const cfg=JSON.parse(readFileSync(new URL('../wrangler.development.jsonc',import.meta.url)));
+  const script=(await build({entryPoints:[fileURLToPath(new URL('../'+cfg.main,import.meta.url))],
+    bundle:true,external:['cloudflare:workers'],format:'esm',write:false})).outputFiles[0].text;
+  const rotas=[];
+  let incidente=true;
+  const data=new Date().toISOString();
+  mf=new Miniflare({host:'127.0.0.1',workers:[
+    {...options,name:'ponte',bindings:{PICPAY_ATIVO:'true',PICPAY_PAINEL_ATIVO:'true',
+      EXTRATO_ATIVO:'true',FIREBASE_WEB_API_KEY:'demo',CONTA_INTERNA:'unica'},
+      serviceBindings:{PICPAY_LEITURA:'privado'}},
+    {name:'privado',compatibilityDate:cfg.compatibility_date,modules:true,script,
+      bindings:{PICPAY_DEV_TOKEN:randomUUID(),PICPAY_DEV_CONTA:bankId,PICPAY_PAINEL_ATIVO:'true'},
+      outboundService:async req=>{
+        const url=new URL(req.url);
+        assert.equal(url.origin,'https://api.mcp.ai');
+        rotas.push(url.pathname);
+        const body=await req.json();
+        if(url.pathname==='/api/openfinance/accounts/balance'){
+          assert.deepEqual(body,{account_ids:[bankId]});
+          return Response.json({ok:true,tool:'openfinance_get_account_balance',result:{
+            results:[{account_id:bankId,balance:{balance:'-0.09',currencyCode:'BRL',updateDateTime:data}}]}});
+        }
+        assert.equal(url.pathname,'/api/openfinance/transactions/list');
+        assert.equal(body.account_id,bankId);assert.equal(body.page_size,5);
+        return Response.json({ok:true,tool:'openfinance_list_transactions',result:{
+          provider_incident:incidente?{name:'Mensagem privada'}:null,
+          account:{account_id:bankId,type:'BANK',bank:'PicPay'},page:1,totalPages:1,total:1,
+          results:[{date:data,currencyCode:'BRL',amount:'30.41',type:'CREDIT',status:'POSTED',
+            description:'Privada',paymentData:{document:'privado'}}]}});
+      }}
+  ]});
+  try{
+    const rota='painel-picpay';
+    await check(inactive,403,rota);await check(unknown,403,rota);
+    await check(member,400,rota,{conta:'outra'});
+    for(const outro of ['verificar-conexao','extrato','atualizar-extrato','conciliacao','gira'])
+      await check(member,503,outro);
+    assert.equal(rotas.length,0);
+    assert.deepEqual(await check(member,200,rota),{estado:'ALERTA_PROVEDOR'});
+    incidente=false;
+    const r=await check(boss,200,rota);
+    assert.equal(r.saldo,-9);
+    assert.deepEqual(r.movimentos,[{instante:Date.parse(data),valor:3041,estado:'POSTED'}]);
+    assert.equal(JSON.stringify(r).includes(bankId),false);
+    assert.deepEqual(rotas,Array(2).fill(['/api/openfinance/accounts/balance','/api/openfinance/transactions/list']).flat());
+    assert.deepEqual(await fixture(''),antes);
+    console.log('OK · painel autenticado, alerta sem valores, amostra mínima e nenhuma escrita');
+  }finally{await mf.dispose();mf=original}
+}
 try{
   assert.equal(await fixture(''),null,'Emulador não está vazio');
   const legacy={axe_financeiro:{
@@ -84,6 +137,7 @@ try{
     autorizacoes:{conciliar:true,desfazer:true,sincronizar:true}
   }});
   seeded=true;
+  await testarPainel();
   assert.deepEqual(await check(member,200),{sincronizar:true,conciliar:true,desfazer:false});
   assert.equal((await check(boss,200)).desfazer,true);
   await check(inactive,403);

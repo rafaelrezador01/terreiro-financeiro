@@ -13,6 +13,10 @@
 .pp button.pp-update{background:var(--green);color:white;border:none;padding-inline:18px}
 .pp-msg,.pp-note,.pp-range,.pp-count,.pp-meta span,.pp-row span,.pp-log{color:var(--muted);font-size:13px}
 .pp .pp-msg{margin:12px 0 20px}
+.pp-consulta .pp-incidente{background:#fff6df;color:#75450f;border:1px solid #efd59c;border-radius:10px;padding:14px 16px}
+.pp-consulta .pp-panel{margin-top:18px}
+.pp-consulta .pp-grid>div:not(.pp-balance) strong{color:inherit;font-size:20px}
+.pp-consulta a{color:var(--green);font-weight:600}
 .pp-grid,.pp-meta,.pp-filters{display:grid;gap:14px;grid-template-columns:repeat(3,minmax(0,1fr))}
 .pp-panel,.pp-grid>div{border-radius:14px;padding:22px;background:#fff;border:1px solid var(--line)}
 .pp-grid .pp-balance{color:white;background:linear-gradient(112deg,#194b38,#2e7054);border-color:transparent}

@@ -1,5 +1,5 @@
 import {WorkerEntrypoint} from 'cloudflare:workers';
-import {diagnostico} from './leitura-dev.js';
+import {diagnostico,consultarPainel} from './leitura-dev.js';
 
 // Nenhuma requisição HTTP pode iniciar uma consulta, mesmo com uma rota acidental.
 export default class Desenvolvimento extends WorkerEntrypoint {
@@ -9,5 +9,8 @@ export default class Desenvolvimento extends WorkerEntrypoint {
   // Apenas via service binding privado. Nenhum parâmetro do chamador.
   verificarPicPay(){
     return diagnostico(this.env,fetch);
+  }
+  consultarPainel(){
+    return consultarPainel(this.env,fetch);
   }
 }

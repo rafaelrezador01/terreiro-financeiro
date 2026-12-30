@@ -1,6 +1,21 @@
 # PicPay no Cloudflare Workers Free
 
-## Escopo em 30/12/2026
+## Painel de consulta preparado na branch
+
+Em 30/12/2026, a resposta de extrato da conta corrente informou degradação. A [página da Pluggy](https://status.pluggy.ai/) também listava o incidente de transações de cartão de crédito do PicPay ausentes. O provedor indicava impacto menor e causa identificada. A mensagem não comprova perda de movimentos da conta corrente. Também não garante que o saldo e o extrato estejam completos. Reconectar a conta não resolve o incidente informado.
+
+O teste anterior usou a prévia autenticada do editor da Cloudflare. Um adaptador temporário instanciou a classe do Worker e chamou `verificarPicPay()`. A resposta foi HTTP 200 com `ALERTA_PROVEDOR`. O adaptador foi descartado. Essa execução testou a leitura real, sem testar uma ligação remota entre dois Workers.
+
+A preparação do painel permanece **desligada e sem implantação**. O código na branch é posterior ao módulo hospedado. O novo método privado `consultarPainel()` exige `PICPAY_PAINEL_ATIVO=true` no Worker bancário. O método de diagnóstico continua devolvendo só o estado.
+
+1. A tela usa `picPaySomenteLeitura` e depende de `configPicPay.ativa`, desativado por padrão. A abertura da tela não consulta o banco. Um clique solicita `POST /v1/painel-picpay` com corpo vazio em JSON e token da sessão. A origem deve ser a da ponte autenticada. Nunca inclua a chave bancária no site.
+2. A ponte precisa dos limites por IP e usuário, autenticação e autorização Firebase, `PICPAY_ATIVO`, `EXTRATO_ATIVO` e `PICPAY_PAINEL_ATIVO` ativos e um vínculo de serviço privado `PICPAY_LEITURA` com o Worker bancário. A ponte não recebe os segredos bancários. Nesse modo o roteador recusa as demais rotas. A autorização de sincronização é verificada antes e depois da consulta.
+3. A resposta sem incidente traz o saldo, os horários e até cinco movimentos de 30 dias com data, valor e situação. Não há totalização, descrição, documento, ID bancário, histórico salvo ou conciliação. Em caso de alerta no saldo, o Worker dispensa a chamada de extrato. Um alerta em qualquer resposta oculta os valores. A tela também limpa a amostra ao iniciar nova consulta ou ao sair.
+4. Para manter a consulta desligada, preserve as configurações atuais. Uma futura ativação exige uma origem isolada autorizada, autenticação e regras validadas, nova revisão de custos e autorização de publicação. Não aponte o desenvolvimento para o Firebase de produção.
+
+O ensaio de `tests/ensaio-local.ps1` cobre os dois Workers com Auth e RTDB emulados e provedor fictício. O teste `node tests/painel-consulta.cjs` usa jsdom disponível no ambiente de testes. Verifica consulta manual, duplo clique, alerta após uma amostra e cancelamento. Nenhum teste automatizado usa a chave real.
+
+## Estado da versão hospedada em 30/12/2026
 
 A branch `desenvolvimento-picpay` usa o Worker independente `tuluca-picpay-dev`. O painel chama a implantação principal desse recurso de “Production”. Ele não está vinculado ao site, ao Firebase ou ao Worker principal. A configuração fica em `worker/wrangler.development.jsonc`. O arquivo `worker/wrangler.jsonc` continua desligado.
 
@@ -19,7 +34,7 @@ O painel criou um exemplo temporário “Hello World”. O endereço padrão foi
 1. Em `worker`, execute `npm ci` se precisar instalar as dependências e `npm test`. Os testes do diagnóstico usam dados fictícios e interceptam o tráfego no Miniflare. O chamador de teste nunca deve ser publicado.
 2. No painel do Worker de desenvolvimento, confira Domains, Settings e Triggers. Mantenha URLs, rotas, logs, rastreamento e gatilhos desativados. Verifique que os dois nomes em Variables and secrets aparecem como Secret e Value encrypted. Não revele os valores.
 3. Para comparar o pacote, compile `src/development.js` com esbuild em ESM, com bundle e `cloudflare:workers` externo, como em `test/development.test.js`. Compare o módulo com o conteúdo ativo, sem incluir o envelope multipart.
-4. A consulta REST direta anterior validou a chave separadamente. O conector indicou incidente referente a cartões. O teste ponta a ponta a partir da Cloudflare ainda requer um chamador privado de desenvolvimento. Para esse teste, limitar a uma execução de `verificarPicPay()` e observar só o estado. Não abrir URL pública, conectar a produção ou criar agenda.
+4. Para comparar a versão hospedada descrita acima, use a revisão `add218b`. A preparação posterior do painel não deve coincidir com essa versão. Não abrir URL pública, conectar a produção ou criar agenda.
 
 ## Desligamento e recuperação
 

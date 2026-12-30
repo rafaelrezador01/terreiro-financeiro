@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {build} from 'esbuild';
 import {Miniflare} from 'miniflare';
-import {diagnostico} from '../src/leitura-dev.js';
+import {diagnostico,consultarPainel} from '../src/leitura-dev.js';
 
 const env={PICPAY_DEV_CONTA:randomUUID(),PICPAY_DEV_TOKEN:randomUUID()};
 const id=env.PICPAY_DEV_CONTA, now=Date.parse('2026-03-01T02:59:59Z');
@@ -19,8 +19,17 @@ function fake(){
     return Response.json({ok:true,tool:first?'openfinance_get_account_balance':'openfinance_list_transactions',
       result:first?saldo:extrato});
   };
-  return {calls,saldo,extrato,run:()=>diagnostico(env,send,async()=>{},now)};
+  return {calls,saldo,extrato,send,run:()=>diagnostico(env,send,async()=>{},now)};
 }
+test('painel desligado não consulta e alerta no saldo dispensa o extrato',async()=>{
+  const f=fake();
+  assert.deepEqual(await consultarPainel(env,f.send),{estado:'DESLIGADO'});
+  assert.equal(f.calls.length,0);
+  f.saldo.provider_incident={degraded:true};
+  const result=await consultarPainel({...env,PICPAY_PAINEL_ATIVO:'true'},f.send);
+  assert.deepEqual(result,{estado:'ALERTA_PROVEDOR'});
+  assert.equal(f.calls.length,1);
+});
 test('dev restringe destino, conta, datas, quantidade e saída',async()=>{
   const f=fake();
   assert.deepEqual(await f.run(),{estado:'FORMATO_VALIDO'});

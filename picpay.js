@@ -32,6 +32,70 @@ function node(tag,cls,content){
   if(content!==undefined)el.textContent=content;
   return el;
 }
+export function montarConsulta(root,call,signal){
+  if(signal.aborted)return;
+  const card=node('section','pp pp-consulta'),head=node('div','pp-heading'),title=node('div');
+  const button=node('button','pp-update','Consultar saldo e extrato');
+  button.type='button';
+  title.append(node('small','','CONTA DO TERREIRO · SOMENTE LEITURA'),node('h2','','PicPay'));
+  head.append(title,button);
+  const notice=node('p','pp-msg','Consulte até cinco movimentos dos últimos 30 dias. A consulta não grava lançamentos.');
+  notice.setAttribute('role','status');
+  const body=node('div','');
+  card.append(head,notice,body);
+  root.replaceChildren(card);
+  signal.addEventListener('abort',()=>{card.replaceChildren();card.remove()},{once:true});
+  button.onclick=async()=>{
+    if(button.disabled||signal.aborted)return;
+    button.disabled=true;
+    body.replaceChildren();
+    notice.className='pp-msg';
+    notice.textContent='Consultando o PicPay…';
+    try{
+      const r=await call('painel-picpay');
+      if(signal.aborted)return;
+      if(r?.estado==='ALERTA_PROVEDOR'){
+        notice.className='pp-msg pp-incidente';
+        notice.textContent='O provedor informou um incidente no PicPay. O saldo e o extrato podem estar incompletos e foram ocultados. Tente novamente após a normalização.';
+        const link=node('a','','Acompanhar na Pluggy');
+        link.href='https://status.pluggy.ai/';
+        link.rel='noopener noreferrer';link.target='_blank';
+        body.append(link);
+        return;
+      }
+      if(r?.estado!=='AMOSTRA'||!Number.isSafeInteger(r.saldo)||!Array.isArray(r.movimentos)||
+        r.movimentos.length>5)throw Error();
+      const grid=node('div','pp-grid');
+      for(const [label,value,extra] of [
+        ['Saldo informado',money(r.saldo),'Conta corrente · BRL'],
+        ['Posição do banco',when(r.posicao),'Horário de São Paulo'],
+        ['Consulta',when(r.consultado),'Atualização manual']
+      ]){
+        const cell=node('div',grid.childElementCount?'':'pp-balance');
+        cell.append(node('small','',label),node('strong','',value),node('span','',extra));
+        grid.append(cell);
+      }
+      const panel=node('section','pp-panel'),top=node('div','pp-heading');
+      top.append(node('h3','','Amostra do extrato'),node('span','pp-range',fmt(r.from)+' a '+fmt(r.to)));
+      panel.append(top);
+      for(const m of r.movimentos){
+        if(!Number.isSafeInteger(m.valor)||!m.valor||!Object.hasOwn(status,m.estado))throw Error();
+        const entrada=m.valor>0,left=node('div'),right=node('div');
+        left.append(node('b','',entrada?'Entrada':'Saída'),node('span','',when(m.instante)));
+        right.append(node('b','',(entrada?'+ ':'− ')+money(Math.abs(m.valor))),node('span','',status[m.estado]));
+        const row=node('div','pp-row '+(entrada?'pp-in':'pp-out'));
+        row.append(node('i','',entrada?'↙':'↗'),left,right);panel.append(row);
+      }
+      if(!r.movimentos.length)panel.append(node('p','pp-empty','Nenhuma movimentação retornada no período.'));
+      notice.textContent='Até cinco movimentos. A amostra não representa os totais do período e não permite conciliação.';
+      body.replaceChildren(grid,panel);
+    }catch(e){
+      if(signal.aborted)return;
+      if(e.blocked){card.replaceChildren(node('p','pp-msg','Acesso indisponível. Confira a sessão.'));return}
+      notice.textContent='Consulta indisponível. Tente novamente mais tarde.';
+    }finally{button.disabled=false}
+  };
+}
 export function montar(root,call,signal,demo=false,cadastro=()=>({})){
   let data,busy=false,page=0;
   const card=node('section','pp');

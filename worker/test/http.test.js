@@ -49,6 +49,23 @@ function setup(send=success){
  }
  return {call,stats};
 }
+test('ponte de leitura recusa revogação durante a consulta e não repassa o resultado',async()=>{
+  let autorizado=true,consultas=0;
+  const worker=createWorker({session:async(env,token,fn)=>fn({uid:'usuario',permissions:async()=>autorizado})});
+  const request=()=>new Request('https://local.invalid/v1/painel-picpay',{method:'POST',body:'{}',
+    headers:{Origin:origin,'Content-Type':'application/json',Authorization:'Bearer fake.local.test'}});
+  const env={...config,EXTRATO_ATIVO:'true',PICPAY_LEITURA:{async consultarPainel(){
+    consultas++;autorizado=false;
+    return {estado:'AMOSTRA',segredo:'nao-enviar'};
+  }}};
+  assert.equal((await worker.fetch(request(),env)).status,503);
+  assert.equal(consultas,0);
+  env.PICPAY_PAINEL_ATIVO='true';
+  const r=await worker.fetch(request(),env);
+  assert.equal(r.status,403);
+  assert.deepEqual(await r.json(),{erro:'ACESSO_NEGADO'});
+  assert.equal(consultas,1);
+});
 test('nega antes de chegar ao provedor',async()=>{
  const {call,stats}=setup();
  await call(204,{method:'OPTIONS'});
