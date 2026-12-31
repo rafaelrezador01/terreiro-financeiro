@@ -4,7 +4,7 @@ import {resolve} from 'node:path';
 export async function bundle(test=false){
   const {outputFiles}=await build({
     absWorkingDir:fileURLToPath(new URL('.',import.meta.url)),
-    entryPoints:[test?'test/local.js':'src/index.js'],bundle:true,write:false,
+    entryPoints:['src/index.js'],bundle:true,write:false,
     format:'esm',target:'es2022',platform:'browser',conditions:['webworker'],
     define:{__LOCAL_TEST__:String(test)},minify:true,drop:['console'],
     inject:['src/socket.js'],legalComments:'eof'

@@ -10,5 +10,26 @@
     { "name": "POR_IP", "namespace_id": "58231", "simple": { "limit": 30, "period": 60 } },
     { "name": "POR_USUARIO", "namespace_id": "58232", "simple": { "limit": 10, "period": 60 } }
   ],
+  "env": {
+    "operacao": {
+      "name": "tuluca-picpay-operacao-dev",
+      "workers_dev": false,
+      "preview_urls": false,
+      "observability": { "enabled": false },
+      "logpush": false,
+      "services": [
+        { "binding": "PICPAY_IMPORTACAO", "service": "tuluca-picpay-dev", "entrypoint": "Importacao" }
+      ],
+      "triggers": { "crons": ["*/10 * * * *"] },
+      "vars": {
+        "PICPAY_ATIVO": "false", "SONDA_ATIVA": "false", "EXTRATO_ATIVO": "false",
+        "CONCILIACAO_ATIVA": "false", "GIRA_ATIVA": "false", "AGENDA_ATIVA": "false"
+      },
+      "ratelimits": [
+        { "name": "POR_IP", "namespace_id": "58233", "simple": { "limit": 30, "period": 60 } },
+        { "name": "POR_USUARIO", "namespace_id": "58234", "simple": { "limit": 10, "period": 60 } }
+      ]
+    }
+  },
   "build": { "command": "npm run bundle" }
 }

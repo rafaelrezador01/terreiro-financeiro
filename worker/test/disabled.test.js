@@ -18,7 +18,8 @@ test('bundle padrão permanece desligado sem rede e sem chaves',async()=>{
  try{
    assert.equal(config.vars.AGENDA_ATIVA,'false');
    assert.equal(config.vars.GIRA_ATIVA,'false');
-   assert.doesNotMatch(script,/scheduled:|\.FAKE\.fetch/);
+   assert.doesNotMatch(script,/\.FAKE\.fetch|connections\/status|accounts\/list|api\.mcp\.ai/);
+   await (await mf.getWorker()).scheduled({scheduledTime:Date.now(),cron:'*/10 * * * *'});
    for(const path of ['permissoes','verificar-conexao','extrato','atualizar-extrato','conciliacao','gira']){
      const res=await mf.dispatchFetch('https://local.invalid/v1/'+path,{
        method:'POST',headers:{Origin:'https://rafaelrezador01.github.io'}

@@ -59,7 +59,7 @@ export function criarPainel(area,{node,money,when,acao,demo}){
     destaque.append(titulo);
     if(a){
       const agenda=node('div','pp-g-agenda');
-      agenda.append(node('b','','Próxima rotina simulada · '+(a.pausa?'Pausada':a.executar?'Agora':when(a.proxima))),
+      agenda.append(node('b','',(demo?'Próxima rotina simulada · ':'Próxima sincronização prevista · ')+(a.pausa?'Pausada':a.executar?'Agora':when(a.proxima))),
         node('span','',a.intervalo?'Intervalo de '+a.intervalo+' min · '+a.usadas+' de '+a.limite+' ciclos hoje':'Confira os alertas da agenda.'));
       destaque.append(agenda);
     }
@@ -105,7 +105,7 @@ export function criarPainel(area,{node,money,when,acao,demo}){
       const grid=node('div','pp-g-fields');
       grid.append(campo('Evento',evento),campo('Caixa inicial em reais',caixa),campo('Rifas em andamento',rifas),campo('Pendências iniciais',pendencias));
       novo.append(node('summary','','Abrir uma gira'),grid,linha('Banco na abertura',saldo(dados.posicao?.centavos)),
-        node('p','pp-note','Data, hora e responsável são registrados automaticamente. Use apenas dados fictícios.'),
+        node('p','pp-note','Data, hora e responsável são registrados automaticamente.'+(demo?' Use apenas dados fictícios.':'')),
         button('Confirmar abertura',()=>{
           if(evento.value.trim().length<3||centavos(caixa.value)===null)return invalidar('Informe o evento e o caixa inicial, mesmo que seja zero.');
           enviar({acao:'abrir',evento:evento.value,caixa:centavos(caixa.value),rifas:rifas.value,pendencias:pendencias.value,lote});

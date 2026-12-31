@@ -32,19 +32,17 @@ export async function vinculo(account){
   return Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
 }
 
-// O conector MCP identifica a conta no cabeçalho, não em cada movimento.
-// HIPÓTESE: representação de account na resposta REST. Nunca usar só o nome.
 function checkAccount(account,id,item){
-  if(typeof account==='string')return requireValue(account===id,'MCP_ESCOPO');
-  requireValue(account&&typeof account==='object'&&!Array.isArray(account),'MCP_ESCOPO');
-  const ids=[account.account_id,account.id].filter(value=>value!=null);
-  requireValue(ids.length>0&&ids.every(value=>value===id),'MCP_ESCOPO');
-  if(account.item_id!=null)requireValue(account.item_id===item,'MCP_ESCOPO');
+  requireValue(account?.account_id===id&&account.bank==='PicPay'&&account.type==='BANK','MCP_ESCOPO');
+  if(account.id!=null)requireValue(account.id===id,'MCP_ESCOPO');
+  if(account.subtype!=null)requireValue(account.subtype==='CHECKING_ACCOUNT','MCP_ESCOPO');
+  if(account.item_id!=null&&item)requireValue(account.item_id===item,'MCP_ESCOPO');
   if(account.currencyCode!=null)requireValue(account.currencyCode==='BRL','MCP_ESCOPO');
 }
 function position(response,conta,from,to){
   const results=response.results;
   requireValue(Array.isArray(results)&&results.length===1&&results[0]?.account_id===conta,'MCP_ESCOPO');
+  requireValue(!results[0].warning&&results[0].realtime!==false&&!results[0].error,'MCP_AVISO');
   const balance=results[0].balance;
   requireValue(balance?.currencyCode==='BRL','MCP_ESCOPO');
   const instante=timestamp(balance.updateDateTime);
@@ -55,30 +53,29 @@ function position(response,conta,from,to){
   return result;
 }
 
+export async function consultarSaldo(env,send,wait,now=Date.now()){
+  const {from,to}=intervalo(now);
+  const conta=env.MCP_ACCOUNT_ID;
+  const saldo=await readMcp(env,send,wait,'balance',{account_ids:[conta]});
+  const posicao=position(saldo,conta,from,to);
+  requireValue(posicao.provedor<=now+300000,'MCP_FORMATO');
+  if(saldo.cartao)posicao.aviso='CARTAO_CREDITO';
+  return posicao;
+}
+
 export async function importar(env,send,wait,now=Date.now()){
   const {from,to,inicio,fim}=intervalo(now);
   const conta=env.MCP_ACCOUNT_ID;
-  const item=env.MCP_ITEM_ID;
-  async function call(op,body){
-    if(op!=='status')await wait(600);
-    return readMcp(env,send,wait,op,body);
-  }
-  const state=await call('status',{item});
-  requireValue(state.item_id===item&&state.status==='UPDATED','CONEXAO_INDISPONIVEL');
-  const accounts=await call('accounts',{item,type:'BANK'});
-  requireValue(accounts.item_id===item&&/^picpay$/i.test(accounts.bank)&&Array.isArray(accounts.results),'MCP_ESCOPO');
-  const matches=accounts.results.filter(a=>(a?.account_id??a?.id)===conta);
-  requireValue(matches.length===1,'MCP_ESCOPO');
-  const account=matches[0];
-  checkAccount(account,conta,item);
-  requireValue(account.type==='BANK'&&account.subtype==='CHECKING_ACCOUNT'&&account.currencyCode==='BRL','MCP_ESCOPO');
-  const saldo=await call('balance',{account_ids:[conta]});
-  const posicao=position(saldo,conta,from,to);
+  let item=env.MCP_ITEM_ID;
+  const posicao=await consultarSaldo(env,send,wait,now);
   const rows=new Map();
   let total;
   for(let page=1;page<=5;page++){
-    const res=await call('list',{account_id:conta,from,to,page,page_size:100,detail:'compact'});
+    await wait(650);
+    const res=await readMcp(env,send,wait,'list',{account_id:conta,from,to,page,page_size:100,detail:'compact'});
     checkAccount(res.account,conta,item);
+    item??=res.account.item_id;
+    if(res.cartao)posicao.aviso='CARTAO_CREDITO';
     if(page===1)total=res.total;
     requireValue(Number.isSafeInteger(total)&&total>=0&&total<=500,'VOLUME_INVALIDO');
     requireValue(total>0,'EXTRATO_VAZIO');
@@ -86,6 +83,8 @@ export async function importar(env,send,wait,now=Date.now()){
       res.results.length===Math.min(100,total-(page-1)*100),'PAGINA_INCOMPLETA');
     for(const t of res.results){
       requireValue(t&&typeof t==='object');
+      requireValue(!t.scheduled&&!t.warning&&!t.error&&t.creditCardMetadata==null&&
+        (t.accountType==null||t.accountType==='BANK'),'MCP_ESCOPO');
       if(t.account_id!=null)requireValue(t.account_id===conta,'MCP_ESCOPO');
       if(t.item_id!=null)requireValue(t.item_id===item,'MCP_ESCOPO');
       requireValue(typeof t.id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(t.id),'ID_A_REVISAR');
@@ -104,5 +103,6 @@ export async function importar(env,send,wait,now=Date.now()){
     }
     if(page*100>=total)break;
   }
+  requireValue(rows.size===total,'PAGINA_INCOMPLETA');
   return {posicao,rows};
 }

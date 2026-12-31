@@ -49,17 +49,25 @@ assert.equal(Object.keys(cfg.vars).length,6);
 assert.equal(cfg.workers_dev,false);
 assert.equal(cfg.preview_urls,false);
 for(const k of ['route','routes','triggers'])assert.equal(cfg[k],undefined);
+const perfil=cfg.env.operacao;
+assert.equal(perfil.workers_dev,false);
+assert.equal(perfil.preview_urls,false);
+assert.equal(perfil.observability.enabled,false);
+assert.equal(perfil.logpush,false);
+assert.deepEqual(perfil.vars,cfg.vars);
+assert.deepEqual(perfil.triggers.crons,['*/10 * * * *']);
+assert.deepEqual(perfil.services,[{binding:'PICPAY_IMPORTACAO',
+  service:json('worker/wrangler.development.jsonc').name,entrypoint:'Importacao'}]);
 const variaveis=ler('worker/.dev.vars.example').trimEnd().split(/\r?\n/);
 assert.ok(variaveis.every(l=>/^[A-Z_]+=$/.test(l)),'O exemplo deve permanecer vazio');
 assert.deepEqual(variaveis.map(l=>l.slice(0,-1)).sort(),
   ['FIREBASE_WEB_API_KEY','SYNC_EMAIL','SYNC_PASSWORD','SYNC_UID','CONC_UID','CONC_EMAIL','CONC_PASSWORD',
-   'CONTA_INTERNA','MCP_TOKEN','MCP_ITEM_ID','MCP_ACCOUNT_ID'].sort());
-const roteador=ler('worker/src/router.js');
-assert.match(roteador,/if\(!__LOCAL_TEST__\)fail\(503,'CONTRATO_PENDENTE'\)/);
-assert.match(roteador,/manual=env=>__LOCAL_TEST__&&/);
+   'CONTA_INTERNA','PICPAY_VINCULO'].sort());
 const pacote=ler('worker/dist/index.js');
-assert.match(pacote,/CONTRATO_PENDENTE/);
-assert.doesNotMatch(pacote,/scheduled:|\.FAKE\.fetch|demo-tuluca|127\.0\.0\.1:191/);
+assert.match(pacote,/scheduled\(/);
+assert.match(pacote,/PICPAY_IMPORTACAO/);
+assert.doesNotMatch(pacote,/CONTRATO_PENDENTE|\.FAKE\.fetch|demo-tuluca|127\.0\.0\.1:191|api\.mcp\.ai/);
+assert.equal(json('worker/wrangler.development.jsonc').vars.IMPORTACAO_ATIVA,'false');
 console.log('Ensaio local · dependências web',visitados.size,'· Worker em bytes',Buffer.byteLength(pacote),'· gzip',gzipSync(pacote).length);
 const instante=Date.parse('2026-03-20T15:00:00Z');
 for(const n of [30,100,500]){
@@ -72,10 +80,10 @@ for(const n of [30,100,500]){
     return exemplo.fetch(new Request(url,init));
   },async()=>{},instante);
   assert.equal(resultado.rows.size,n);
-  assert.equal(chamadas,3+Math.ceil(n/100));
+  assert.equal(chamadas,1+Math.ceil(n/100));
   const bytes=Buffer.byteLength(JSON.stringify(Object.fromEntries(resultado.rows)));
   console.log(n,'movimentos · chamadas simuladas',chamadas,'· bytes JSON dos movimentos',bytes,
     '· MB em 3000 leituras integrais',Math.round(bytes*3000/1e5)/10);
 }
-console.log('Simulação concluída. Publicação BLOQUEADA. Contrato real, conciliação e agenda sem liberação.');
+console.log('Simulação concluída. Publicação BLOQUEADA. Ativação e cotas externas pendentes.');
 if(process.argv.includes('--exigir-publicacao'))process.exitCode=2;

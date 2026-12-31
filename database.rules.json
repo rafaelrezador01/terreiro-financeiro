@@ -256,6 +256,9 @@
               "$outro": {
                 ".validate": false
               },
+              "aviso": {
+                ".validate": "newData.val() === 'CARTAO_CREDITO'"
+              },
               "aplicadoCentavos": {
                 ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() <= 9007199254740991 && newData.val() >= -9007199254740991"
               },

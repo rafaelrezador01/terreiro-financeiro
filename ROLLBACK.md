@@ -19,7 +19,9 @@ Desenvolver em `desenvolvimento-picpay`. Não publicar sem autorização express
    o booleano true habilita o controle. Há cliente, Worker e agendador em
    desenvolvimento. Confirmar PICPAY_ATIVO, SONDA_ATIVA, EXTRATO_ATIVO,
    CONCILIACAO_ATIVA, GIRA_ATIVA e AGENDA_ATIVA em "false" no Worker.
-   Conferir se não há disparos ou filas ativos. Manter OFX/CSV independente.
+   No serviço bancário, colocar IMPORTACAO_ATIVA e PICPAY_PAINEL_ATIVO em
+   "false". Suspender o cron do perfil de operação e confirmar o encerramento
+   dos ciclos em andamento. Conferir se não há disparos ou filas ativos. Manter OFX/CSV independente.
 2. Toda futura chamada externa deve passar por `picPay.executar(signal => ...)`,
    encaminhar o sinal ao cliente e verificar o estado antes de gravar.
    `picPay.desativar()` no módulo cancela operações cooperativas nesta sessão.

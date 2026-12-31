@@ -18,7 +18,7 @@ const reasons={
   MCP_ERROS_PARCIAIS:'O provedor retornou dados incompletos. A última posição foi mantida.',
   MCP_AVISO:'O provedor informou uma indisponibilidade. A última posição foi mantida.',
   SENTIDO_INVALIDO:'O tipo e o valor de um movimento precisam de revisão. Nenhum dado foi importado.',
-  CONTRATO_PENDENTE:'A consulta real aguarda validação do formato do banco.',
+  PAGINA_INCOMPLETA:'A lista do banco está incompleta ou repetida. A posição anterior foi mantida.',
   EXTRATO_VAZIO:'O banco devolveu uma lista vazia. A última posição foi mantida.',
   ID_A_REVISAR:'Movimento sem identificação estável. É preciso revisar o lote.',
   ID_CONFLITANTE:'O banco devolveu informações conflitantes. Revise o lote.',
@@ -216,6 +216,7 @@ export function montar(root,call,signal,demo=false,cadastro=()=>({})){
     cells[0].querySelector('span').textContent=p?'Conta corrente · BRL':'Sem posição';
     const comp=$('.pp-composicao');
     comp.replaceChildren();
+    if(p?.aviso==='CARTAO_CREDITO')comp.append(node('p','pp-warn','A Pluggy informa que podem faltar transações do cartão de crédito PicPay. Este extrato mostra a conta corrente.'));
     for(const [titulo,valor] of [['Aplicação automática',p?.aplicadoCentavos],['Valor bloqueado',p?.bloqueadoCentavos]]){
       if(Number.isSafeInteger(valor)){
         const linha=node('div');
@@ -224,7 +225,7 @@ export function montar(root,call,signal,demo=false,cadastro=()=>({})){
       }
     }
     comp.hidden=comp.childElementCount===0;
-    if(!comp.hidden)comp.append(node('span','','Valores informativos. Não são somados ao saldo acima.'));
+    if(comp.querySelector('div'))comp.append(node('span','','Valores informativos. Não são somados ao saldo acima.'));
     for(const [i,k] of ['entrada','saida'].entries()){
       const value=ms.filter(m=>m.estado==='POSTED'&&m.sentido===k).reduce((s,m)=>s+m.centavos,0);
       cells[i+1].querySelector('strong').textContent=p&&!data.limitado&&Number.isSafeInteger(value)?money(value):'—';
@@ -249,7 +250,7 @@ export function montar(root,call,signal,demo=false,cadastro=()=>({})){
     if(!hist.length)log.append(node('p','','Sem atualizações anteriores.'));
     painelGira(data);
     if(first)reset();else{page=0;render()}
-    msg.textContent=data.limitado?'Exibição parcial. Totais indisponíveis.':hist[0]?.estado==='erro'?reasons[hist[0].motivo]||'Última consulta falhou. Exibindo a última posição disponível.':p?'Última consulta concluída. Atualização manual.':'Use Atualizar extrato para iniciar a primeira consulta.';
+    msg.textContent=data.limitado?'Exibição parcial. Totais indisponíveis.':hist[0]?.estado==='erro'?reasons[hist[0].motivo]||'Última consulta falhou. Exibindo a última posição disponível.':p?'Última consulta concluída.':'Use Atualizar extrato para iniciar a primeira consulta.';
   }
   async function load(refresh){
     if(busy||signal.aborted)return;

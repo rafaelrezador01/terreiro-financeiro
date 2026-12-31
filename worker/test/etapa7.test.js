@@ -1,3 +1,4 @@
+import {agendar} from '../src/sincronizacao.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {planejar,reservarCiclo,concluirCiclo,alertas} from '../../agenda.mjs';
@@ -105,4 +106,15 @@ test('abertura sem extrato e conferência mantêm responsável e não aceitam ve
   await operarGira(io,{acao:'fechar',versao:2,caixa:0,lote:'',banco:[],linhas:[]},'responsavel',g.corte+min);
   assert.equal(atual.abertaPor,'operador');assert.equal(atual.fechadaPor,'responsavel');
   assert.ok(atual.resumo.provisorio);
+});
+
+test('agenda ignora disparo vencido, prévia e chaves desligadas antes de autenticar',async()=>{
+  const env={PICPAY_ATIVO:'true',AGENDA_ATIVA:'true',SONDA_ATIVA:'true',EXTRATO_ATIVO:'true'};
+  const evento={scheduledTime:Date.now()};
+  const recusar=()=>assert.fail('Sessão indevida');
+  await agendar({scheduledTime:Date.now()-90000},env,recusar);
+  for(const chave of Object.keys(env))await agendar(evento,{...env,[chave]:'false'},recusar);
+  await agendar(evento,{...env,PICPAY_PAINEL_ATIVO:'true'},recusar);
+  await agendar(evento,{...env,PICPAY_LEITURA:{}},recusar);
+  await assert.rejects(agendar(evento,env,recusar),/CONFIGURACAO/);
 });

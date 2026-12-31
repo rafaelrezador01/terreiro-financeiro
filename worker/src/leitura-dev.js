@@ -11,7 +11,7 @@ function exigir(valid){
 
 // Só o incidente identificado em 30/12/2026. Não classificar por palavras-chave.
 // Uma mudança na estrutura ou no escopo exige nova revisão.
-function somenteCartao(aviso){
+export function somenteCartao(aviso){
   const itens=aviso?.incidents;
   if(aviso?.degraded!==true||!Array.isArray(itens)||itens.length!==1||
      aviso.status_page_url!=='https://status.pluggy.ai'||

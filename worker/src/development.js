@@ -1,3 +1,4 @@
+import {lerLote} from './lote.js';
 import {WorkerEntrypoint} from 'cloudflare:workers';
 import {diagnostico,consultarPainel} from './leitura-dev.js';
 
@@ -12,5 +13,14 @@ export default class Desenvolvimento extends WorkerEntrypoint {
   }
   consultarPainel(){
     return consultarPainel(this.env,fetch);
+  }
+}
+
+// Apenas o binding nominal de importação recebe este método. A prévia
+// de consulta continua limitada às cinco movimentações do serviço padrão.
+export class Importacao extends WorkerEntrypoint {
+  fetch(){return new Response(null,{status:404})}
+  consultar(hash,sonda){
+    return lerLote(this.env,hash,sonda===true,fetch);
   }
 }

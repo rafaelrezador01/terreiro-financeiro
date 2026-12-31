@@ -2,18 +2,22 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createWorker} from '../src/router.js';
-import {checkConnection} from '../src/mcp.js';
+import {readMcp} from '../src/mcp.js';
+import {lerLote} from '../src/lote.js';
+import {vinculo} from '../src/extrato.js';
 const origin='https://rafaelrezador01.github.io';
 const action='/v1/verificar-conexao';
 const permit={limit:async()=>({success:true})};
 const refuse={limit:async()=>({success:false})};
 const config={
  PICPAY_ATIVO:'true',SONDA_ATIVA:'true',FIREBASE_WEB_API_KEY:'demo',SYNC_UID:'servico',
- SYNC_EMAIL:'ficticio',SYNC_PASSWORD:randomUUID(),MCP_ITEM_ID:randomUUID(),CONTA_INTERNA:'unica',
+ SYNC_EMAIL:'ficticio',SYNC_PASSWORD:randomUUID(),MCP_ACCOUNT_ID:randomUUID(),CONTA_INTERNA:'unica',
  MCP_TOKEN:randomUUID(),POR_IP:permit,POR_USUARIO:permit
 };
-const envelope=result=>Response.json({ok:true,tool:'openfinance_get_item_status',result});
-const success=()=>envelope({item_id:config.MCP_ITEM_ID,private:config.SYNC_PASSWORD});
+config.PICPAY_VINCULO=await vinculo(config.MCP_ACCOUNT_ID);
+const envelope=result=>Response.json({ok:true,tool:'openfinance_get_account_balance',result});
+const success=()=>envelope({results:[{account_id:config.MCP_ACCOUNT_ID,balance:{
+  currencyCode:'BRL',balance:'10.00',updateDateTime:new Date().toISOString()}}],private:config.SYNC_PASSWORD});
 function setup(send=success){
  const stats={calls:0,sessions:0,finished:[],waits:[]};
  const worker=createWorker({
@@ -21,28 +25,28 @@ function setup(send=success){
    stats.sessions++;
    if(token)return callback({uid:'conta',permissions:async op=>!env.disabled&&op!=='desfazer'});
    return callback({reserve:async()=>{},finish:async(_,ok)=>stats.finished.push(ok)});
-  },
-  send:async (url,init)=>{
+  }
+ });
+ const binding={consultar:(hash,sonda)=>lerLote({IMPORTACAO_ATIVA:'true',
+   PICPAY_DEV_CONTA:config.MCP_ACCOUNT_ID,PICPAY_DEV_TOKEN:config.MCP_TOKEN},hash,sonda,async (url,init)=>{
    stats.calls++;
-   assert.equal(url,'https://api.mcp.ai/api/openfinance/connections/status');
+   assert.equal(url,'https://api.mcp.ai/api/openfinance/accounts/balance');
    assert.equal(init.redirect,'manual');
    assert.equal(init.headers.Authorization,'Bearer '+config.MCP_TOKEN);
-   assert.deepEqual(JSON.parse(init.body),{item:config.MCP_ITEM_ID});
+   assert.deepEqual(JSON.parse(init.body),{account_ids:[config.MCP_ACCOUNT_ID]});
    return send();
-  },
-  wait:async ms=>stats.waits.push(ms)
- });
+  },async ms=>stats.waits.push(ms))};
  async function call(status,options={}){
   const method=options.method||'POST';
   const req=new Request('https://local.invalid'+(options.path||action),{
     method,body:method==='POST'?options.body??'{}':undefined,
     headers:{Origin:origin,'Content-Type':'application/json',Authorization:'Bearer fake.local.test',...options.headers}
   });
-  const r=await worker.fetch(req,{...config,...options.env});
+  const r=await worker.fetch(req,{...config,PICPAY_IMPORTACAO:binding,...options.env});
   assert.equal(r.status,status);
   assert.match(r.headers.get('cache-control'),/no-store/);
   const text=await r.text();
-  for(const secret of [config.MCP_TOKEN,config.MCP_ITEM_ID,config.SYNC_PASSWORD,'fake.local.test']){
+  for(const secret of [config.MCP_TOKEN,config.MCP_ACCOUNT_ID,config.SYNC_PASSWORD,'fake.local.test']){
    assert.equal(text.includes(secret),false);
   }
   return text?JSON.parse(text):null;
@@ -85,8 +89,8 @@ test('nega antes de chegar ao provedor',async()=>{
  assert.equal(stats.sessions,0);
  await call(429,{env:{POR_USUARIO:refuse}});
  await call(503,{env:{SONDA_ATIVA:'false'}});
- await call(503,{env:{MCP_TOKEN:''}});
- await call(503,{env:{MCP_ITEM_ID:'invalido'}});
+ await call(503,{env:{PICPAY_IMPORTACAO:null}});
+ await call(503,{env:{PICPAY_VINCULO:'invalido'}});
  await call(503,{env:{CONTA_INTERNA:'../outra'}});
  await call(403,{env:{disabled:true}});
  assert.equal(stats.calls,0);
@@ -117,13 +121,23 @@ test('respostas não confiáveis, aviso, conexão expirada, conta divergente e c
    await call(502);
    assert.deepEqual(stats.finished,[false]);
  }
- await setup(()=>envelope({status:'UPDATING'})).call(503);
+ await setup(()=>envelope({results:[],status:'UPDATING'})).call(503);
  await setup(()=>Response.json({ok:true,tool:'outra',result:{}})).call(502);
  await setup(()=>new Response('conteúdo inesperado')).call(502);
  await setup(()=>{throw Error(config.MCP_TOKEN)}).call(502);
 });
 test('tempo esgotado cancela a conexão',async()=>{
- await assert.rejects(checkConnection(config,(_,opts)=>new Promise((_,reject)=>{
+ await assert.rejects(readMcp(config,(_,opts)=>new Promise((_,reject)=>{
    opts.signal.addEventListener('abort',()=>reject(Error()));
- }),()=>{},10),err=>err.status===504);
+ }),()=>{},'balance',{},10),err=>err.status===504);
+});
+
+test('serviço privado exige ativação e vínculo exato antes de fazer qualquer consulta',async()=>{
+  const env={PICPAY_DEV_TOKEN:config.MCP_TOKEN,PICPAY_DEV_CONTA:config.MCP_ACCOUNT_ID};
+  let chamadas=0;
+  const send=()=>{chamadas++;return success()};
+  assert.equal((await lerLote(env,config.PICPAY_VINCULO,false,send)).erro,'CONFIGURACAO');
+  env.IMPORTACAO_ATIVA='true';
+  assert.equal((await lerLote(env,await vinculo(randomUUID()),false,send)).erro,'MCP_ESCOPO');
+  assert.equal(chamadas,0);
 });

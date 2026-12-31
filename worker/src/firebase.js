@@ -123,16 +123,16 @@ export async function session(env,token,fn,conciliador){
       h.forEach(child=>{historico.unshift(child.val())});
       const extra=conciliar?{revisao:revisao||''}:{};
       if(conciliar&&fichas.size>500)fail(409,'REVISAR');
-      if(__LOCAL_TEST__&&conciliar&&env.GIRA_ATIVA==='true'){
+      if(conciliar&&env.GIRA_ATIVA==='true'){
         extra.gira=await atual();
         extra.fechamentos=[];
         const ultimas=await deadline(get(query(ref(db,acct+'giras/historico'),
           orderByChild('versao'),limitToLast(10))),3500);
         ultimas.forEach(c=>{if(c.val().fase==='fechada')extra.fechamentos.unshift(c.val())});
       }
-      if(__LOCAL_TEST__&&env.AGENDA_ATIVA==='true'){
+      if(env.AGENDA_ATIVA==='true'){
         const {config,estado,fase}=await agenda();
-        extra.agenda={...planejar(config,estado,fase,Date.now()),limite:config?.limite,erro:estado?.erro};
+        extra.agenda={...planejar(config,estado,env.GIRA_ATIVA==='true'?fase:null,Date.now()),limite:config?.limite,erro:estado?.erro};
       }
       return {from,to,posicao:p.val(),movimentos:movimentos.slice(0,500),limitado:movimentos.length>500,historico,...extra};
     }

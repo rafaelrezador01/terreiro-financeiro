@@ -9,7 +9,8 @@ import {simular} from './banco-ficticio.js';
 import {vinculo} from '../src/extrato.js';
 import {readFileSync} from 'node:fs';
 const config=JSON.parse(readFileSync(new URL('../wrangler.jsonc',import.meta.url)));
-const ratelimits=Object.fromEntries(config.ratelimits.map(({name,...opts})=>[name,opts]));
+const perfil=config.env.operacao;
+const ratelimits=Object.fromEntries(perfil.ratelimits.map(({name,...opts})=>[name,opts]));
 const base='http://127.0.0.1:19104/';
 const auth='http://127.0.0.1:19199/identitytoolkit.googleapis.com/v1/accounts:';
 async function fixture(path,data){
@@ -41,20 +42,31 @@ let calls=0;
 let failProvider=false;
 const options={
   modules:true,script:await bundle(true),compatibilityDate:config.compatibility_date,host:'127.0.0.1',ratelimits,
-  bindings:{PICPAY_ATIVO:'true',SONDA_ATIVA:'true',EXTRATO_ATIVO:'true',MCP_ACCOUNT_ID:bankId,SYNC_UID:service.localId,
+  bindings:{PICPAY_ATIVO:'true',SONDA_ATIVA:'true',EXTRATO_ATIVO:'true',PICPAY_VINCULO:await vinculo(bankId),SYNC_UID:service.localId,
     SYNC_EMAIL:service.email,SYNC_PASSWORD:service.password,CONTA_INTERNA:'unica',
     CONCILIACAO_ATIVA:'true',CONC_UID:conciliador.localId,CONC_EMAIL:conciliador.email,CONC_PASSWORD:conciliador.password,
-    FIREBASE_WEB_API_KEY:'demo',MCP_ITEM_ID:item,MCP_TOKEN:randomUUID()},
-  serviceBindings:{FAKE:async req=>{
-    if(extrato)return banco.fetch(req);
-    calls++;
-    assert.equal(req.url,'https://api.mcp.ai/api/openfinance/connections/status');
-    assert.deepEqual(await req.json(),{item});
-    if(failProvider)return Response.json({},{status:403});
-    return Response.json({ok:true,tool:'openfinance_get_item_status',result:{item_id:item}});
-  }}
+    FIREBASE_WEB_API_KEY:'demo'},
+  serviceBindings:{[perfil.services[0].binding]:{name:'privado',entrypoint:perfil.services[0].entrypoint}}
 };
-let mf=new Miniflare(options);
+const cfg=JSON.parse(readFileSync(new URL('../wrangler.development.jsonc',import.meta.url)));
+const script=(await build({entryPoints:[fileURLToPath(new URL('../'+cfg.main,import.meta.url))],
+  bundle:true,external:['cloudflare:workers'],format:'esm',write:false})).outputFiles[0].text;
+function ambiente(){
+  return new Miniflare({host:'127.0.0.1',workers:[
+    {...options,name:'principal'},
+    {name:'privado',compatibilityDate:cfg.compatibility_date,modules:true,script,
+      bindings:{PICPAY_DEV_TOKEN:randomUUID(),PICPAY_DEV_CONTA:bankId,IMPORTACAO_ATIVA:'true'},
+      outboundService:async req=>{
+        if(!extrato){
+          calls++;
+          assert.equal(req.url,'https://api.mcp.ai/api/openfinance/accounts/balance');
+          if(failProvider)return Response.json({},{status:403});
+        }
+        return banco.fetch(req);
+      }}
+  ]});
+}
+let mf=ambiente();
 async function check(person,status,route='permissoes',payload={}){
   const r=await mf.dispatchFetch('https://local.invalid/v1/'+route,{method:'POST',headers:{
     Authorization:'Bearer '+person.idToken,'Content-Type':'application/json',Origin:'https://rafaelrezador01.github.io'
@@ -70,9 +82,6 @@ async function check(person,status,route='permissoes',payload={}){
 let seeded=false;
 async function testarPainel(){
   const original=mf,antes=await fixture('');
-  const cfg=JSON.parse(readFileSync(new URL('../wrangler.development.jsonc',import.meta.url)));
-  const script=(await build({entryPoints:[fileURLToPath(new URL('../'+cfg.main,import.meta.url))],
-    bundle:true,external:['cloudflare:workers'],format:'esm',write:false})).outputFiles[0].text;
   const rotas=[];
   let incidente=true;
   const data=new Date().toISOString();
@@ -176,7 +185,7 @@ try{
   assert.equal(calls,3);
   // Cada suíte usa sua própria janela de limite por IP, com as cotas originais.
   await mf.dispose();
-  mf=new Miniflare(options);
+  mf=ambiente();
   extrato=true;
   await fixture('picpay/controle/ativo',true);
   const tes=await account();
@@ -235,11 +244,19 @@ try{
     assert.deepEqual(financeiro,original);
   }
   console.log('OK · 30 dias, bloqueio, dupla importação, pendente → confirmado, retorno vazio e legado intacto');
-  // Uma solicitação de unknown já foi recusada no início do teste de extrato.
-  for(let i=0;i<9;i++)await check(unknown,403);
-  await check(unknown,429);
+  // Uma janela do limitador pode virar enquanto as páginas do extrato são lidas.
+  // Use uma conta nova e repita apenas se a série atravessar a virada do minuto.
+  await mf.dispose();mf=ambiente();
+  for(let tentativa=0;tentativa<2;tentativa++){
+    const semPerfil=await account();
+    const minuto=Math.floor(Date.now()/60000);
+    for(let i=0;i<10;i++)await check(semPerfil,403);
+    const resultado=await check(semPerfil,[403,429]);
+    if(resultado===429)break;
+    assert.ok(tentativa===0&&Math.floor(Date.now()/60000)!==minuto,'Limite por usuário ausente');
+  }
   console.log('OK · workerd + Auth + RTDB locais, autorização, revogação, trava e registro. Banco simulado.');
-  await mf.dispose();mf=new Miniflare(options);
+  await mf.dispose();mf=ambiente();
   const manual=(user,status,p)=>check(user,status,'conciliacao',p);
   const baseManual='picpay/contas/unica/manual/';
   const pix=id=>({id:'t_'+id,versao:0,valor:6500,instante:first.movimentos.find(m=>m.id==='t_'+id).instante,
@@ -292,7 +309,7 @@ try{
   assert.equal(result.historico.length,1);
   assert.equal(result.historico[0].autor,partial===a?tes.localId:second.localId);
   await manual(boss,409,partial);
-  await mf.dispose();mf=new Miniflare(options);
+  await mf.dispose();mf=ambiente();
   const complete={...partial,versao:1,itens:[{...partial.itens[0],centavos:3500}]};
   assert.equal((await manual(tes,200,complete)).situacao,'Conciliado');
   const undoPartial={...undo,id:partial.id,versao:2};
@@ -315,7 +332,7 @@ try{
     assert.deepEqual(financeiro,original);
   }
   console.log('OK · concorrência por item e por Pix, parcial, auditoria, reversão, recusa atômica e legado intacto');
-  await mf.dispose();mf=new Miniflare(options);
+  await mf.dispose();mf=ambiente();
   await fixture('picpay/autorizacoes/conciliar',true);
   const source=await fixture('picpay/contas/unica/extrato/movimentos/t_pix01');
   const inserir=async(id,centavos)=>{
@@ -373,7 +390,7 @@ try{
     assert.deepEqual(originais,legacy.axe_financeiro);
   }
   console.log('OK · vínculo de terceiro auditado e removível, saldo parcial, autorização e isolamento');
-  await mf.dispose();mf=new Miniflare(options);
+  await mf.dispose();mf=ambiente();
   const proposto={...vinte,versao:2,vinculo:1,itens:[{...p1.itens[0],centavos:2000}]};
   await manual(second,409,proposto);
   assert.deepEqual(await fixture(baseManual+'fichas'),before.fichas);
@@ -394,14 +411,16 @@ try{
   await gira(tes,503,{acao:'abrir'});
   await mf.dispose();
   options.bindings.GIRA_ATIVA='true';options.bindings.AGENDA_ATIVA='true';
-  mf=new Miniflare(options);
+  mf=ambiente();
   const path='picpay/contas/unica/';
   const configAgenda={ativa:true,hora:0,limite:48,gira:10,normal:60,autorUid:boss.localId};
   await fixture(path+'agenda/config',configAgenda);
-  const worker=await mf.getWorker();
-  const rodar=()=>worker.scheduled({scheduledTime:Date.now(),cron:'*/10 * * * *'});
+  const worker=await mf.getWorker('principal');
+  const rodar=()=>worker.scheduled({scheduledTime:Date.now(),cron:perfil.triggers.crons[0]});
   banco.rows=simular(item,bankId).rows.slice(0,2);banco.balance='217.45';
   await fixture(lock,null);
+  banco.incident={degraded:true,status_page_url:'https://status.pluggy.ai',incidents:[
+    {name:'PicPay - Transações de cartão de crédito não sendo retornada',impact:'minor',status:'identified'}]};
   const consultas=banco.pages.length;
   await rodar();
   const estado=await fixture(path+'agenda/estado');
@@ -411,6 +430,7 @@ try{
   assert.equal(banco.pages.length,consultas+1);
   const inicial=await check(tes,200,'extrato');
   assert.equal(inicial.historico[0].origem,'conferencia');
+  assert.equal(inicial.posicao.aviso,'CARTAO_CREDITO');
   assert.equal(inicial.agenda.intervalo,60);
   assert.equal(inicial.gira,null);
   const abrirGira={acao:'abrir',versao:0,evento:'Ensaio local',rifas:'Teste',pendencias:'Conferir caixa',
@@ -451,7 +471,7 @@ try{
     if(k==='axe_financeiro')delete atual.baixasIntegradas;
     assert.deepEqual(atual,v);
   }
-  console.log('OK · agendamento simulado sem duplicidade, gira concorrente, corte e fechamento provisório sem apropriar Pix');
+  console.log('OK · agendamento do Worker sem duplicidade, gira concorrente, corte e fechamento provisório sem apropriar Pix');
   // Avança o relógio da última execução simulada sem fazer qualquer chamada externa.
   await fixture(lock,null);
   await fixture(path+'agenda/estado/ultima',Date.now()-7200000);

@@ -17,7 +17,7 @@ Pop-Location
 
 4. Aguarde a mensagem final do ensaio. Um teste interrompido não é aprovação. O roteiro compila o Worker, testa o pacote desligado, confere o HTML, os arquivos relacionados, o exemplo vazio e as regras e executa os emuladores em `demo-tuluca`. O [projeto de demonstração do Firebase](https://firebase.google.com/docs/emulator-suite/connect_auth) usa recursos locais. Os testes exigem base descartável vazia.
 5. Para gerar outra prévia, escolha um arquivo novo e execute `node tests/previa.cjs ../previa-local.html`. Para conferir a decisão de publicação nesta versão, execute `node tests/prepublicacao.mjs --exigir-publicacao`. O código de saída 2 indica bloqueio previsto. Uma divergência nas verificações gera erro. O script não publica nada nem altera os controles do servidor.
-6. Não use o pacote de teste como Worker real. A entrada `worker/test/local.js` usa banco simulado e emuladores. A entrada padrão é `worker/src/index.js`. O build padrão bloqueia a atualização real e não inclui o agendador local.
+6. A entrada `worker/src/index.js` atende HTTP e eventos agendados em ambos os builds. Apenas o build de teste direciona o SDK Firebase aos emuladores. O ensaio local intercepta a saída do Worker bancário e fornece respostas fictícias. O build padrão aponta para o Firebase do sistema e deve permanecer desligado até a autorização de produção.
 
 ## 2. Arquivos e configuração
 
@@ -25,7 +25,7 @@ Pop-Location
 | --- | --- | --- |
 | Site | `index.html`, módulos JS da raiz, `picpay.css` e `worker/src/errors.js` | Manter caminhos relativos. Verificar os nove arquivos importados. Atualizar só o HTML quebra o site. |
 | Regras e índices | `database.rules.json` | O arquivo foi testado no emulador. Comparar com regras publicadas em leitura autorizada antes de qualquer mudança. |
-| Servidor | `worker/src`, `worker/build.js`, `worker/package*.json` e `worker/wrangler.jsonc` | Sem rotas, sem cron e com seis opções em false. Não usar deploy para testar. |
+| Servidor | `worker/src`, `worker/build.js`, `worker/package*.json` e `worker/wrangler.jsonc` | O perfil padrão está sem gatilhos. O perfil opcional de operação descreve o cron. Ambos vêm com as seis opções desligadas e sem rotas públicas. |
 | Modelo vazio | `worker/.dev.vars.example` | Referência de nomes. Nunca preencher e versionar esse arquivo. |
 | Controles | `picpay/controle`, `picpay/autorizacoes` e `usuarios_acessos` | Manter publicação bloqueada até revisar a combinação de regras, identidade e consentimento. |
 
@@ -33,8 +33,26 @@ Os valores reais ficam em armazenamento privado. As variáveis do servidor se di
 
 - `FIREBASE_WEB_API_KEY` identifica o aplicativo Firebase. A autorização depende do Auth e das regras.
 - `SYNC_UID`, `SYNC_EMAIL`, `SYNC_PASSWORD` pertencem ao sincronizador com atributo `picpay_sync`. `CONC_UID`, `CONC_EMAIL`, `CONC_PASSWORD` pertencem ao conciliador com `picpay_conciliar`. São identidades distintas, sem perfil humano. Os UIDs devem coincidir com `sincronizador` e `conciliador` no controle. Atribuir [permissões personalizadas](https://firebase.google.com/docs/auth/admin/custom-claims) somente em contexto administrativo confiável. Nunca incorporar uma chave administrativa ao Worker.
-- `CONTA_INTERNA` é o identificador interno fixo. `MCP_ITEM_ID` indica a conexão e `MCP_ACCOUNT_ID` indica uma única conta. Conferir o vínculo com a conta exclusiva em BRL antes de permitir qualquer importação. `MCP_TOKEN` deve ser próprio da API e limitado à consulta autorizada.
+- `CONTA_INTERNA` identifica a conta no RTDB. `PICPAY_VINCULO` deve coincidir com `picpay/controle/vinculo` e com a saída de `vinculo()` em `worker/src/extrato.js` para a conta exclusiva. Os segredos bancários ficam apenas no serviço privado.
 - Credenciais nunca entram no HTML, no Git, em capturas de tela, no chat ou no relatório. O acesso de um conector de conversa não provisiona o servidor.
+
+### Perfil de operação preparado na branch
+
+O perfil `operacao` em `worker/wrangler.jsonc` declara o vínculo privado `PICPAY_IMPORTACAO` com a entrada `Importacao` de `tuluca-picpay-dev`. O nome do perfil não cria um Firebase isolado. Manter o perfil sem implantação nos ensaios. O serviço bancário usa `PICPAY_DEV_TOKEN` e `PICPAY_DEV_CONTA`. Exige `IMPORTACAO_ATIVA=true` e vínculo correto antes da leitura. A conta vem do cofre do serviço. A verificação usa só o saldo e a importação usa saldo e extrato compacto.
+
+O modo de amostra usa `PICPAY_LEITURA` e `PICPAY_PAINEL_ATIVO`. Qualquer um desses controles na ponte impede sincronização, conciliação e gira. O painel operacional exige `picPaySomenteLeitura=false`, uma origem HTTPS autorizada e `configPicPay.ativa=true`. A configuração entregue preserva a tela desligada.
+
+| Função | Controles adicionais ao PICPAY_ATIVO e à autorização no Firebase |
+| --- | --- |
+| Consulta do histórico | EXTRATO_ATIVO |
+| Atualizar manualmente | EXTRATO_ATIVO, SONDA_ATIVA e vínculo de importação |
+| Conciliar e desfazer | EXTRATO_ATIVO e CONCILIACAO_ATIVA. Só o Supremo desfaz. |
+| Abrir, cortar ou fechar gira | Controles de conciliação e GIRA_ATIVA |
+| Agenda | Controles de atualização manual, AGENDA_ATIVA e configuração ativa da conta |
+
+O cron opcional verifica a agenda a cada dez minutos. Em `picpay/contas/<conta>/agenda/config`, os campos do ensaio são `normal=60` e `gira=10` em minutos, `hora=0` em São Paulo, `limite=48` ciclos diários, `autorUid` de responsável ativo autorizado e `ativa` booleana. São valores de teste. Confirmar cotas antes de selecionar os valores de operação. O intervalo reduzido só vale na fase aberta. Uma rotina vencida e a conferência diária compartilham uma leitura. Cada ciclo usa uma consulta de saldo e de uma a cinco páginas de 100 movimentos, com uma repetição por falha HTTP 5xx. O teto de ciclos da agenda exclui consultas manuais.
+
+Uma reserva compartilhada protege a atualização manual e a agendada por um minuto. Um lote com páginas repetidas, retorno incompleto, cartão, conta incorreta ou incidente de escopo incerto é recusado. O alerta específico sobre cartão de crédito fica registrado na posição sem impedir a leitura da conta corrente. Verifique o histórico antes de repetir operações interrompidas. Em bloqueio de autorização, suspenda a agenda e revise credencial, vínculo e consentimento antes de liberar o estado bloqueado. Preserve o histórico, o contador diário e a última posição.
 
 ## 3. Sequência de implantação futura
 
