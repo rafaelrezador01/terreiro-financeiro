@@ -12,7 +12,8 @@ const rotaPainel='/v1/painel-picpay';
 async function lerPainel(binding,user){
   const r=await deadline(binding.consultarPainel(),14000);
   if(!await user.permissions('sincronizar'))fail(403,'ACESSO_NEGADO');
-  if(r?.estado==='ALERTA_PROVEDOR')return reply(200,{estado:'ALERTA_PROVEDOR'});
+  if(r?.estado==='ALERTA_PROVEDOR'||(r?.aviso!=null&&r.aviso!=='CARTAO_CREDITO'))
+    return reply(200,{estado:'ALERTA_PROVEDOR'});
   if(r?.estado==='LIMITE')fail(429,'MCP_LIMITE');
   if(r?.estado==='DESLIGADO')fail(503,'DESLIGADO');
   const dia=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\d$/.test(s);
@@ -25,7 +26,7 @@ async function lerPainel(binding,user){
     return {instante:m.instante,valor:m.valor,estado:m.estado};
   });
   return reply(200,{estado:'AMOSTRA',from:r.from,to:r.to,consultado:r.consultado,
-    posicao:r.posicao,saldo:r.saldo,movimentos});
+    posicao:r.posicao,saldo:r.saldo,movimentos,...(r.aviso?{aviso:r.aviso}:{})});
 }
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));

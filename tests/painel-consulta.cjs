@@ -24,6 +24,14 @@ async function testar(){
   assert.match(root.textContent,/9,00/);
   assert.match(root.textContent,/4,23/);
   assert.doesNotMatch(root.textContent,/NÃO MOSTRAR|Conciliar|Gira/);
+  const informativo=button.onclick();
+  resolve({...amostra,aviso:'CARTAO_CREDITO'});await informativo;
+  assert.match(root.textContent,/cartão de crédito PicPay/);
+  assert.match(root.textContent,/9,00/);assert.match(root.textContent,/4,23/);
+  assert.equal(root.querySelector('a').href,'https://status.pluggy.ai/');
+  const desconhecido=button.onclick();
+  resolve({...amostra,aviso:'OUTRO'});await desconhecido;
+  assert.doesNotMatch(root.textContent,/9,00|4,23/);
   const second=button.onclick();
   assert.doesNotMatch(root.textContent,/9,00|4,23/);
   resolve({...amostra,estado:'ALERTA_PROVEDOR'});await second;

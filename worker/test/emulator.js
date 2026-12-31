@@ -95,7 +95,9 @@ async function testarPainel(){
         assert.equal(url.pathname,'/api/openfinance/transactions/list');
         assert.equal(body.account_id,bankId);assert.equal(body.page_size,5);
         return Response.json({ok:true,tool:'openfinance_list_transactions',result:{
-          provider_incident:incidente?{name:'Mensagem privada'}:null,
+          provider_incident:incidente?{name:'Mensagem privada'}:{
+            degraded:true,status_page_url:'https://status.pluggy.ai',incidents:[
+              {name:'PicPay - Transações de cartão de crédito não sendo retornada',impact:'minor',status:'identified'}]},
           account:{account_id:bankId,type:'BANK',bank:'PicPay'},page:1,totalPages:1,total:1,
           results:[{date:data,currencyCode:'BRL',amount:'30.41',type:'CREDIT',status:'POSTED',
             description:'Privada',paymentData:{document:'privado'}}]}});
@@ -112,6 +114,7 @@ async function testarPainel(){
     incidente=false;
     const r=await check(boss,200,rota);
     assert.equal(r.saldo,-9);
+    assert.equal(r.aviso,'CARTAO_CREDITO');
     assert.deepEqual(r.movimentos,[{instante:Date.parse(data),valor:3041,estado:'POSTED'}]);
     assert.equal(JSON.stringify(r).includes(bankId),false);
     assert.deepEqual(rotas,Array(2).fill(['/api/openfinance/accounts/balance','/api/openfinance/transactions/list']).flat());

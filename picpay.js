@@ -54,7 +54,7 @@ export function montarConsulta(root,call,signal){
     try{
       const r=await call('painel-picpay');
       if(signal.aborted)return;
-      if(r?.estado==='ALERTA_PROVEDOR'){
+      if(r?.estado==='ALERTA_PROVEDOR'||(r?.aviso!=null&&r.aviso!=='CARTAO_CREDITO')){
         notice.className='pp-msg pp-incidente';
         notice.textContent='O provedor informou um incidente no PicPay. O saldo e o extrato podem estar incompletos e foram ocultados. Tente novamente após a normalização.';
         const link=node('a','','Acompanhar na Pluggy');
@@ -88,6 +88,13 @@ export function montarConsulta(root,call,signal){
       }
       if(!r.movimentos.length)panel.append(node('p','pp-empty','Nenhuma movimentação retornada no período.'));
       notice.textContent='Até cinco movimentos. A amostra não representa os totais do período e não permite conciliação.';
+      if(r.aviso==='CARTAO_CREDITO'){
+        notice.className='pp-msg pp-incidente';
+        notice.textContent='A Pluggy informa que podem faltar transações do cartão de crédito PicPay. Esta amostra mostra apenas a conta corrente. Confira os dados no aplicativo antes de usá-los. ';
+        const link=node('a','','Acompanhar na Pluggy');
+        link.href='https://status.pluggy.ai/';link.rel='noopener noreferrer';link.target='_blank';
+        notice.append(link);
+      }
       body.replaceChildren(grid,panel);
     }catch(e){
       if(signal.aborted)return;

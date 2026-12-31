@@ -10,10 +10,16 @@ A preparação do painel permanece **desligada e sem implantação**. O código 
 
 1. A tela usa `picPaySomenteLeitura` e depende de `configPicPay.ativa`, desativado por padrão. A abertura da tela não consulta o banco. Um clique solicita `POST /v1/painel-picpay` com corpo vazio em JSON e token da sessão. A origem deve ser a da ponte autenticada. Nunca inclua a chave bancária no site.
 2. A ponte precisa dos limites por IP e usuário, autenticação e autorização Firebase, `PICPAY_ATIVO`, `EXTRATO_ATIVO` e `PICPAY_PAINEL_ATIVO` ativos e um vínculo de serviço privado `PICPAY_LEITURA` com o Worker bancário. A ponte não recebe os segredos bancários. Nesse modo o roteador recusa as demais rotas. A autorização de sincronização é verificada antes e depois da consulta.
-3. A resposta sem incidente traz o saldo, os horários e até cinco movimentos de 30 dias com data, valor e situação. Não há totalização, descrição, documento, ID bancário, histórico salvo ou conciliação. Em caso de alerta no saldo, o Worker dispensa a chamada de extrato. Um alerta em qualquer resposta oculta os valores. A tela também limpa a amostra ao iniciar nova consulta ou ao sair.
+3. A resposta aceita traz o saldo, os horários e até cinco movimentos de 30 dias com data, valor e situação. Não há totalização, descrição, documento, ID bancário, histórico salvo ou conciliação. A tela limpa a amostra ao iniciar nova consulta ou ao sair.
 4. Para manter a consulta desligada, preserve as configurações atuais. Uma futura ativação exige uma origem isolada autorizada, autenticação e regras validadas, nova revisão de custos e autorização de publicação. Não aponte o desenvolvimento para o Firebase de produção.
 
-O ensaio de `tests/ensaio-local.ps1` cobre os dois Workers com Auth e RTDB emulados e provedor fictício. O teste `node tests/painel-consulta.cjs` usa jsdom disponível no ambiente de testes. Verifica consulta manual, duplo clique, alerta após uma amostra e cancelamento. Nenhum teste automatizado usa a chave real.
+### Incidente de cartão de crédito
+
+Só o painel de leitura trata como informativo o incidente específico do PicPay de transações de cartão de crédito ausentes. A exceção exige um único incidente correspondente ao título observado na [Pluggy](https://status.pluggy.ai/), com estado `identified`, impacto `minor` e estrutura reconhecida. Vale para o saldo e o extrato, no envelope e no resultado. Um incidente adicional, desconhecido ou de maior impacto bloqueia os valores. Se o bloqueio vier no saldo, o extrato não é solicitado. O diagnóstico e a importação continuam conservadores.
+
+O aviso `CARTAO_CREDITO` acompanha a amostra validada da conta corrente. A direção bancária `CREDIT` pode indicar Pix recebido. Ela não identifica cartão de crédito. A validação confere conta, moeda, paginação, datas, situação e sinal de cada valor. O painel não infere a forma de pagamento pelo sinal. A validação não garante que todos os lançamentos foram fornecidos. Conferir no aplicativo antes de confiar nos dados.
+
+O ensaio de `tests/ensaio-local.ps1` cobre os dois Workers com Auth e RTDB emulados e provedor fictício. O teste `node tests/painel-consulta.cjs` usa jsdom disponível no ambiente de testes. Verifica consulta manual, duplo clique, aviso informativo, bloqueio após uma amostra e cancelamento. Nenhum teste automatizado usa a chave real.
 
 ## Estado da versão hospedada em 30/12/2026
 

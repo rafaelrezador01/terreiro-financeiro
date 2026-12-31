@@ -9,6 +9,19 @@ function exigir(valid){
   if(!valid)fail(502,'FORMATO_OU_ESCOPO');
 }
 
+// Só o incidente identificado em 30/12/2026. Não classificar por palavras-chave.
+// Uma mudança na estrutura ou no escopo exige nova revisão.
+function somenteCartao(aviso){
+  const itens=aviso?.incidents;
+  if(aviso?.degraded!==true||!Array.isArray(itens)||itens.length!==1||
+     aviso.status_page_url!=='https://status.pluggy.ai'||
+     Object.keys(aviso).some(k=>!['degraded','note','incidents','status_page_url'].includes(k)))return false;
+  const i=itens[0];
+  return i?.name==='PicPay - Transações de cartão de crédito não sendo retornada'&&
+    i.status==='identified'&&i.impact==='minor'&&
+    Object.keys(i).every(k=>['name','status','impact','shortlink'].includes(k));
+}
+
 async function ler(send,token,path,tool,body){
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),5000);
@@ -25,9 +38,11 @@ async function ler(send,token,path,tool,body){
     const data=await limitedJSON(r,65536,502,'RESPOSTA_INVALIDA');
     const v=data?.result;
     exigir(data?.ok===true&&data.tool===tool&&v&&Array.isArray(v.results));
-    exigir(!data.warning&&!data.error&&!v.warning&&!v.truncated&&!v.error&&
+    exigir(!data.warning&&!data.error&&!data.truncated&&!v.warning&&!v.truncated&&!v.error&&
+      (data.errors==null||(Array.isArray(data.errors)&&!data.errors.length))&&
       (v.errors==null||(Array.isArray(v.errors)&&!v.errors.length)));
-    return {v,incidente:Boolean(data.provider_incident||v.provider_incident)};
+    const avisos=[data.provider_incident,v.provider_incident].filter(a=>a!=null);
+    return {v,incidente:avisos.length>0,bloqueio:!avisos.every(somenteCartao)};
   }finally{clearTimeout(timer)}
 }
 
@@ -51,23 +66,25 @@ async function consultar(env,send,wait,now,painel){
     const dia=n=>new Date(now-10800000-n*86400000).toISOString().slice(0,10);
     const from=dia(29),to=dia(0);
     const saldo=await ler(send,token,'accounts/balance','openfinance_get_account_balance',{account_ids:[id]});
-    if(painel&&saldo.incidente)return {estado:'ALERTA_PROVEDOR'};
+    if(painel&&saldo.bloqueio)return {estado:'ALERTA_PROVEDOR'};
     const [s]=saldo.v.results;
     exigir(saldo.v.results.length===1&&s?.account_id===id&&s.balance?.currencyCode==='BRL'&&
       decimal(s.balance.balance)&&Number.isFinite(Date.parse(s.balance.updateDateTime)));
     await wait(650);
     const extrato=await ler(send,token,'transactions/list','openfinance_list_transactions',
       {account_id:id,from,to,page:1,page_size:5,detail:'compact'});
-    if(painel&&extrato.incidente)return {estado:'ALERTA_PROVEDOR'};
+    if(painel&&extrato.bloqueio)return {estado:'ALERTA_PROVEDOR'};
     const {account,total,page,totalPages,results}=extrato.v;
     exigir(account?.account_id===id&&account.bank==='PicPay'&&account.type==='BANK'&&
-      (account.id==null||account.id===id)&&(!account.currencyCode||account.currencyCode==='BRL'));
+      (account.id==null||account.id===id)&&(account.currencyCode==null||account.currencyCode==='BRL')&&
+      (account.subtype==null||account.subtype==='CHECKING_ACCOUNT'));
     exigir(page===1&&Number.isSafeInteger(total)&&total>=0&&results.length===Math.min(total,5)&&
       (totalPages===Math.ceil(total/5)||(total===0&&totalPages===1)));
     const inicio=Date.parse(from+'T00:00:00-03:00'),fim=inicio+30*86400000;
     for(const t of results){
       const instante=Date.parse(t?.date);
       exigir(instante>=inicio&&instante<fim&&t.currencyCode==='BRL'&&decimal(t.amount)&&
+        t.creditCardMetadata==null&&(t.accountType==null||t.accountType==='BANK')&&
         (t.account_id==null||t.account_id===id)&&['PENDING','POSTED','REVERSED'].includes(t.status)&&
         ((t.type==='DEBIT'&&Number(t.amount)<0)||(t.type==='CREDIT'&&Number(t.amount)>0)));
     }
@@ -75,6 +92,7 @@ async function consultar(env,send,wait,now,painel){
     const posicao=Date.parse(s.balance.updateDateTime);
     exigir(posicao>0&&posicao<=now+300000);
     return {estado:'AMOSTRA',from,to,consultado:now,posicao,saldo:centavos(s.balance.balance),
+      ...(saldo.incidente||extrato.incidente?{aviso:'CARTAO_CREDITO'}:{}),
       movimentos:results.map(t=>({instante:Date.parse(t.date),valor:centavos(t.amount),estado:t.status}))};
   }catch(e){
     return {estado:e instanceof Failure?e.code:'INDISPONIVEL'};
