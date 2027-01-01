@@ -82,35 +82,39 @@ async function atender(req,env,session){
         const [conciliar,desfazer]=await Promise.all(['conciliar','desfazer'].map(user.permissions));
         return reply(200,{sincronizar:true,conciliar,desfazer});
       }
-      const atualizar=url.pathname===paths[3];
-      if(conciliar||atualizar||url.pathname===paths[2]){
-        if(env.EXTRATO_ATIVO!=='true')fail(503,'EXTRATO_DESLIGADO');
-        if(!/^[A-Za-z0-9_-]{1,64}$/.test(env.CONTA_INTERNA||''))fail(503,'CONFIGURACAO');
-        if(conciliar){
-          if(!manual(env))fail(503,'CONCILIACAO_DESLIGADA');
-          if(!await user.permissions('conciliar'))fail(403,'ACESSO_NEGADO');
-          const escrever=async fn=>{
-            const {CONC_UID:uid,CONC_EMAIL:email,CONC_PASSWORD:password}=env;
-            if(!uid||uid===env.SYNC_UID||!email||!password)fail(503,'CONFIGURACAO');
-            return session(env,null,fn,{uid,email,password});
-          };
-          if(gira){
-            if(env.GIRA_ATIVA!=='true')fail(503,'GIRA_DESLIGADA');
-            const salvarGira=g=>escrever(service=>service.salvarGira(g));
-            return reply(200,await operarGira({atual:user.atual,extrato:()=>user.extrato(true),salvarGira},body,user.uid));
+      const operar=async user=>{
+        const atualizar=url.pathname===paths[3];
+        if(conciliar||atualizar||url.pathname===paths[2]){
+          if(env.EXTRATO_ATIVO!=='true')fail(503,'EXTRATO_DESLIGADO');
+          if(!/^[A-Za-z0-9_-]{1,64}$/.test(env.CONTA_INTERNA||''))fail(503,'CONFIGURACAO');
+          if(conciliar){
+            if(!manual(env))fail(503,'CONCILIACAO_DESLIGADA');
+            if(!await user.permissions('conciliar'))fail(403,'ACESSO_NEGADO');
+            const escrever=async fn=>{
+              const {CONC_UID:uid,CONC_EMAIL:email,CONC_PASSWORD:password}=env;
+              if(!uid||uid===env.SYNC_UID||!email||!password)fail(503,'CONFIGURACAO');
+              return session(env,null,fn,{uid,email,password});
+            };
+            if(gira){
+              if(env.GIRA_ATIVA!=='true')fail(503,'GIRA_DESLIGADA');
+              const salvarGira=g=>escrever(service=>service.salvarGira(g));
+              return reply(200,await operarGira({atual:user.atual,extrato:()=>user.extrato(true),salvarGira},body,user.uid));
+            }
+            const gravar=(evento,destinos)=>escrever(service=>service.gravar(evento,destinos));
+            const associar=evento=>escrever(service=>service.associar(evento));
+            const podeDesfazer=await user.permissions('desfazer');
+            return reply(200,await executar({...user.livro,gravar,associar},body,user.uid,podeDesfazer));
           }
-          const gravar=(evento,destinos)=>escrever(service=>service.gravar(evento,destinos));
-          const associar=evento=>escrever(service=>service.associar(evento));
-          const podeDesfazer=await user.permissions('desfazer');
-          return reply(200,await executar({...user.livro,gravar,associar},body,user.uid,podeDesfazer));
+          if(!atualizar)return reply(200,await user.extrato(manual(env)&&await user.permissions('conciliar')));
         }
-        if(!atualizar)return reply(200,await user.extrato(manual(env)&&await user.permissions('conciliar')));
-      }
-      validarSincronizacao(env);
-      return session(env,null,async service=>{
-        const operacao=atualizar?sincronizar:verificar;
-        return reply(200,await operacao(env,service,user.uid));
-      });
+        validarSincronizacao(env);
+        return session(env,null,async service=>{
+          const operacao=atualizar?sincronizar:verificar;
+          return reply(200,await operacao(env,service,user.uid));
+        });
+      };
+      const precisaDados=conciliar||url.pathname===paths[2];
+      return precisaDados&&user.comDados?user.comDados(operar):operar(user);
     });
   }catch(err){
     return err instanceof Failure?reply(err.status,{erro:err.code}):reply(503,{erro:'DEPENDENCIA_INDISPONIVEL'});
