@@ -13,7 +13,7 @@ const html=ler('index.html');
 const modulo=html.split('<script type="module">')[1]?.split('</script>')[0];
 assert.ok(modulo);
 assert.equal(spawnSync(process.execPath,['--input-type=module','--check'],{input:modulo}).status,0,'Sintaxe do módulo da página');
-assert.match(modulo,/const configPicPay = Object.freeze\(\{ ativa: false, origemWorker: '' \}\)/);
+assert.match(modulo,/const configPicPay = Object.freeze\(\{ ativa: true, origemWorker: 'https:\/\/tuluca-picpay-manual\.rafaelrezador1040\.workers\.dev' \}\)/);
 const visitados=new Set();
 function ativos(codigo,url){
   for(const [,rel] of codigo.matchAll(/(?:from\s*|import\s*\(\s*|href\s*=\s*)['"](\.\.?\/[^'"]+)['"]/g)){

@@ -5,7 +5,8 @@ const bloco = html.split('// Integração externa opcional.')[1].split('// Fim d
 const { picPay, criar } = Function('//'+bloco+'\nreturn {picPay, criar: criarControlePicPay}')();
 (async () => {
   let chamadas = 0;
-  for (const controle of [picPay, criar(), criar({ativa:'true'})]) {
+  assert.equal(picPay.ativo, true);
+  for (const controle of [criar({ativa:false}), criar(), criar({ativa:'true'})]) {
     assert.equal(controle.ativo, false);
     await controle.executar(() => chamadas++);
   }

@@ -1,0 +1,47 @@
+{
+  "name": "tuluca-picpay-manual",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": false
+  },
+  "logpush": false,
+  "services": [
+    {
+      "binding": "PICPAY_IMPORTACAO",
+      "service": "tuluca-picpay-dev",
+      "entrypoint": "Importacao"
+    }
+  ],
+  "triggers": {
+    "crons": []
+  },
+  "vars": {
+    "PICPAY_ATIVO": "true",
+    "SONDA_ATIVA": "false",
+    "EXTRATO_ATIVO": "false",
+    "CONCILIACAO_ATIVA": "false",
+    "GIRA_ATIVA": "false",
+    "AGENDA_ATIVA": "false"
+  },
+  "ratelimits": [
+    {
+      "name": "POR_IP",
+      "namespace_id": "58235",
+      "simple": {
+        "limit": 30,
+        "period": 60
+      }
+    },
+    {
+      "name": "POR_USUARIO",
+      "namespace_id": "58236",
+      "simple": {
+        "limit": 10,
+        "period": 60
+      }
+    }
+  ],
+  "main": "dist/index.js",
+  "compatibility_date": "2026-05-01"
+}

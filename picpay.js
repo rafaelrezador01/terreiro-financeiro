@@ -137,7 +137,7 @@ export function montar(root,call,signal,demo=false,cadastro=()=>({})){
       <div class="pp-pages"><button type="button">Anterior</button><span></span><button type="button">Próxima</button></div>
     </div>
     <details class="pp-panel"><summary>Histórico das últimas atualizações</summary><div class="pp-log"></div></details>
-    <p class="pp-note">A importação não cria lançamentos. A diferença aguarda saldo de abertura e data de corte. Horários de São Paulo.</p>`;
+    <p class="pp-note">A importação não cria lançamentos. O saldo exibido é o da conta PicPay. O dinheiro em espécie é acompanhado separadamente. Horários de São Paulo.</p>`;
   root.replaceChildren(card);
   const $=s=>card.querySelector(s);
   const field=name=>$('[name="'+name+'"]');

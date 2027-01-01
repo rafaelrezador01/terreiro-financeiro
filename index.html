@@ -1081,8 +1081,8 @@ const firebaseConfig={
 };
 
 // Integração externa opcional. A importação local OFX/CSV é independente.
-const configPicPay = Object.freeze({ ativa: false, origemWorker: '' });
-const picPaySomenteLeitura = true; // false habilita o painel operacional quando a integração estiver ativa.
+const configPicPay = Object.freeze({ ativa: true, origemWorker: 'https://tuluca-picpay-manual.rafaelrezador1040.workers.dev' });
+const picPaySomenteLeitura = false; // false habilita o painel operacional quando a integração estiver ativa.
 function criarControlePicPay(config) {
   let ativo = config?.ativa === true;
   const cancelamento = new AbortController();
