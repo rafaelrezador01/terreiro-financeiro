@@ -55,7 +55,7 @@ assert.equal(perfil.preview_urls,false);
 assert.equal(perfil.observability.enabled,false);
 assert.equal(perfil.logpush,false);
 assert.deepEqual(perfil.vars,cfg.vars);
-assert.deepEqual(perfil.triggers.crons,['*/10 * * * *']);
+assert.deepEqual(perfil.triggers.crons,[]);
 assert.deepEqual(perfil.services,[{binding:'PICPAY_IMPORTACAO',
   service:json('worker/wrangler.development.jsonc').name,entrypoint:'Importacao'}]);
 const variaveis=ler('worker/.dev.vars.example').trimEnd().split(/\r?\n/);

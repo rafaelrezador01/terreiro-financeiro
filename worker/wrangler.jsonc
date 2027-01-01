@@ -20,7 +20,7 @@
       "services": [
         { "binding": "PICPAY_IMPORTACAO", "service": "tuluca-picpay-dev", "entrypoint": "Importacao" }
       ],
-      "triggers": { "crons": ["*/10 * * * *"] },
+      "triggers": { "crons": [] },
       "vars": {
         "PICPAY_ATIVO": "false", "SONDA_ATIVA": "false", "EXTRATO_ATIVO": "false",
         "CONCILIACAO_ATIVA": "false", "GIRA_ATIVA": "false", "AGENDA_ATIVA": "false"

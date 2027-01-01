@@ -416,7 +416,7 @@ try{
   const configAgenda={ativa:true,hora:0,limite:48,gira:10,normal:60,autorUid:boss.localId};
   await fixture(path+'agenda/config',configAgenda);
   const worker=await mf.getWorker('principal');
-  const rodar=()=>worker.scheduled({scheduledTime:Date.now(),cron:perfil.triggers.crons[0]});
+  const rodar=()=>worker.scheduled({scheduledTime:Date.now(),cron:'*/10 * * * *'});
   banco.rows=simular(item,bankId).rows.slice(0,2);banco.balance='217.45';
   await fixture(lock,null);
   banco.incident={degraded:true,status_page_url:'https://status.pluggy.ai',incidents:[

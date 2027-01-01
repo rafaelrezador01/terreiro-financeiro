@@ -1,3 +1,4 @@
+import {alteracoesExtrato} from './publicacao.js';
 import {initializeApp,initializeServerApp,deleteApp,setLogLevel} from '@firebase/app';
 import {initializeAuth,inMemoryPersistence,connectAuthEmulator,signInWithEmailAndPassword} from '@firebase/auth';
 import {getDatabase,connectDatabaseEmulator,forceWebSockets,ref,get,set,update,serverTimestamp,goOffline,query,orderByChild,startAt,endBefore,limitToLast} from '@firebase/database';
@@ -149,15 +150,7 @@ export async function session(env,token,fn,conciliador){
         }
       },
       async publish(id,autorUid,batch,reason,ciclo){
-        const changes={};
-        if(ciclo)changes['agenda/estado']=ciclo;
-        const evento={instante:serverTimestamp(),estado:batch?'ok':'erro',quantidade:batch?.rows.size||0,origem:ciclo?.tipo||'manual'};
-        if(batch){
-          changes['extrato/posicao']={...batch.posicao,sucesso:serverTimestamp(),lote:id};
-          for(const [key,row] of batch.rows)changes['extrato/movimentos/'+key]=row;
-        }else evento.motivo=reason;
-        changes['extrato/historico/'+id]=evento;
-        changes['sondas/'+id]={autorUid,estado:evento.estado,instante:serverTimestamp()};
+        const changes=alteracoesExtrato(id,autorUid,batch,reason,ciclo,serverTimestamp);
         await deadline(update(ref(db,acct),changes),6000);
       },
       async finish(id,ok,autorUid){

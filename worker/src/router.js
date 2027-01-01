@@ -38,11 +38,11 @@ async function limit(binding,key){
   if(!binding)fail(503,'LIMITADOR_AUSENTE');
   if(!(await binding.limit({key})).success)fail(429,'LIMITE');
 }
-export function createWorker({session}){
+export function createWorker({session,sessionAgenda=session}){
   return {
     async scheduled(event,env){
       event.noRetry?.();
-      await agendar(event,env,session);
+      await agendar(event,env,sessionAgenda);
     },
     async fetch(req,env){
       return atender(req,env,session);
