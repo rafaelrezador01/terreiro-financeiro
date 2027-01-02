@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Axe Financeiro - Terreiro | App Banco OFX e CSV</title>
+<title>Axe Financeiro - Terreiro</title>
 <meta name="description" content="Sistema interno de gestão financeira do terreiro.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1022,7 +1022,6 @@ button,input,select,textarea,.btn,.chip,.form-control{font-family:inherit;letter
     <div class="nav-item" data-page="rifas" onclick="navigate('rifas')"><span class="nav-icon">&#127903;</span> Rifas e Eventos</div>
     <div class="nav-item" data-page="trabalhadores" onclick="navigate('trabalhadores')"><span class="nav-icon">&#127807;</span> Trabalhadores</div>
     <div class="nav-item" data-page="relatorios" onclick="navigate('relatorios')"><span class="nav-icon">&#128202;</span> Relatórios</div>
-    <div class="nav-item" id="navAppBanco" data-page="appBanco" onclick="navigate('appBanco')" hidden><span class="nav-icon">&#127974;</span> App Banco</div>
     <button type="button" class="nav-item" id="navPicPay" data-page="picpay" onclick="navigate('picpay')" hidden style="display:none"><span class="nav-icon">↔</span> Banco PicPay</button>
     <div class="nav-item" id="navConfiguracoes" data-page="configuracoes" onclick="navigate('configuracoes')" hidden><span class="nav-icon">&#9881;</span> Configurações</div>
   </nav>
@@ -1293,8 +1292,6 @@ function aplicarPerfilNaInterface(){
   if(navConfig)navConfig.hidden=!isSupremo();
   const navRelatorios=document.querySelector('.nav-item[data-page="relatorios"]');
   if(navRelatorios)navRelatorios.hidden=!temPermissao('relatorios_visualizar');
-  const navAppBanco=document.getElementById('navAppBanco');
-  if(navAppBanco)navAppBanco.hidden=!podeVerAppBanco();
   const pp=document.getElementById('navPicPay');
   pp.hidden=!podeVerPicPay();
   pp.style.display=pp.hidden?'none':'flex';
